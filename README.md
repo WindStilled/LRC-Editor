@@ -56,6 +56,7 @@
 | `LyricEditorView.java` | 歌词列表、单元格编辑、选择、高亮、快捷键和自动扩选。 |
 | `LrcDocument.java` | 歌词文档模型、增删改、内容上下移动、撤销重做、时间戳和偏移。 |
 | `LrcIo.java` | LRC 文本解析、时间格式转换和文件写入。 |
+| `TextEncodingDetector.java` | 自动识别 UTF-8、UTF-16、中日韩常用传统编码，并处理乱码风险。 |
 | `LrcPasteParser.java` | 多行剪贴板解析、多时间戳识别和缺失时间戳补全。 |
 | `LrcExportDialog.java` | 带保存路径、只读预览和时间戳合并/分离的导出窗口。 |
 | `LyricLine.java` | 单行歌词数据模型。 |
@@ -104,7 +105,7 @@ Android 版位于 `android/`。桌面版使用 JavaFX，不能直接在 Android 
 | `android/README.md` | Android 架构、功能范围、构建和安装说明。 |
 | `android/app/build/outputs/apk/debug/app-debug.apk` | 构建后的可安装 Debug APK。 |
 
-Android 当前覆盖歌词编辑、歌词内容上下移动、文件导入保存、音频播放、波形定位、打点、歌词显示提前量、批量插入、多行粘贴、导出预览与时间戳合并、自动同组/扩选、撤销重做、明暗主题、播放组高亮和一次性自动选中同步。桌面版的滚动歌词视频生成尚未移植，属于下一阶段模块。
+Android 当前覆盖歌词编辑、歌词内容上下移动、文件导入保存、常用语言编码自动识别与手动切换、音频播放、波形定位、打点、歌词显示提前量、批量插入、多行粘贴、导出预览与时间戳合并、自动同组/扩选、撤销重做、明暗主题、播放组高亮和一次性自动选中同步。桌面版的滚动歌词视频生成尚未移植，属于下一阶段模块。
 
 Android 构建：
 

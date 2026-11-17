@@ -4,10 +4,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,32 +50,26 @@ public final class LrcIo {
     }
 
     public static ReadResult read(InputStream input) throws IOException {
+        return read(input, null, null);
+    }
+
+    public static ReadResult read(InputStream input, Charset charset, String label)
+            throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         byte[] chunk = new byte[8192];
         int count;
         while ((count = input.read(chunk)) >= 0) {
             buffer.write(chunk, 0, count);
         }
-        byte[] bytes = buffer.toByteArray();
-        boolean bom = bytes.length >= 3
-                && (bytes[0] & 0xFF) == 0xEF
-                && (bytes[1] & 0xFF) == 0xBB
-                && (bytes[2] & 0xFF) == 0xBF;
-        int offset = bom ? 3 : 0;
-        ByteBuffer data = ByteBuffer.wrap(bytes, offset, bytes.length - offset);
         try {
-            String text = StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(data)
-                    .toString();
-            return new ReadResult(text, "UTF-8", bom);
-        } catch (CharacterCodingException ignored) {
-            String text = new String(bytes, offset, bytes.length - offset, Charset.forName("GBK"));
-            return new ReadResult(text, "GBK", false);
+            TextEncodingDetector.Result detected = charset == null
+                    ? TextEncodingDetector.decode(buffer.toByteArray())
+                    : TextEncodingDetector.decode(buffer.toByteArray(), charset, label);
+            return new ReadResult(detected.text, detected.encoding, detected.hasBom);
+        } catch (CharacterCodingException ex) {
+            throw new IOException("文件内容不符合 " + label + " 编码，请更换编码后重试。", ex);
         }
     }
-
     public static void write(OutputStream output, String text, boolean withBom)
             throws IOException {
         if (withBom) {

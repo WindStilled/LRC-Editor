@@ -1,6 +1,7 @@
 package com.lrceditor;
 
 import java.io.*;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -42,7 +43,7 @@ public class LrcIo {
     }
 
     // ---------------------------------------------------------------
-    // 读取（自动 BOM / UTF-8 / GBK 识别）
+    // 读取（自动识别 Unicode 与中日韩常用编码）
     // ---------------------------------------------------------------
     public static class ReadResult {
         public final String text;
@@ -53,31 +54,21 @@ public class LrcIo {
 
     public static ReadResult read(File f) throws IOException {
         byte[] bytes = Files.readAllBytes(f.toPath());
-
-        boolean hasBom = bytes.length >= 3
-                && (bytes[0] & 0xFF) == 0xEF
-                && (bytes[1] & 0xFF) == 0xBB
-                && (bytes[2] & 0xFF) == 0xBF;
-
-        if (hasBom) {
-            bytes = Arrays.copyOfRange(bytes, 3, bytes.length);
-            return new ReadResult(new String(bytes, StandardCharsets.UTF_8), "UTF-8", true);
-        }
-
-        // 严格的 UTF-8 解码测试
-        try {
-            Charset utf8 = StandardCharsets.UTF_8;
-            java.nio.charset.CharsetDecoder dec = utf8.newDecoder()
-                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
-            String s = dec.decode(java.nio.ByteBuffer.wrap(bytes)).toString();
-            return new ReadResult(s, "UTF-8", false);
-        } catch (Exception ignore) {
-            // 回退 GBK
-            return new ReadResult(new String(bytes, Charset.forName("GBK")), "GBK", false);
-        }
+        TextEncodingDetector.Result detected = TextEncodingDetector.decode(bytes);
+        return new ReadResult(detected.text, detected.encoding, detected.hasBom);
     }
 
+    public static ReadResult read(File f, Charset charset, String label)
+            throws IOException {
+        byte[] bytes = Files.readAllBytes(f.toPath());
+        try {
+            TextEncodingDetector.Result detected =
+                    TextEncodingDetector.decode(bytes, charset, label);
+            return new ReadResult(detected.text, detected.encoding, detected.hasBom);
+        } catch (CharacterCodingException ex) {
+            throw new IOException("文件内容不符合 " + label + " 编码，请更换编码后重试。", ex);
+        }
+    }
     /** withBom = true 时写出 UTF-8 BOM（兼容部分老播放器中文显示） */
     public static void write(File f, String text, boolean withBom) throws IOException {
         try (OutputStream os = new BufferedOutputStream(new FileOutputStream(f))) {

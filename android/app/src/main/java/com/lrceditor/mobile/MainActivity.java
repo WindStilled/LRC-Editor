@@ -63,6 +63,7 @@ import com.lrceditor.mobile.view.WaveformView;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -80,6 +81,31 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SAVE_LRC = 1003;
     private static final int REQUEST_EXPORT_LRC = 1004;
 
+    private static final String[] ENCODING_LABELS = {
+            "自动检测（多语歌词推荐）",
+            "UTF-8",
+            "UTF-16 LE",
+            "UTF-16 BE",
+            "GB18030 / GBK",
+            "Big5（繁体中文）",
+            "Shift_JIS / Windows-31J",
+            "EUC-JP（日文）",
+            "CP949 / Windows-949（韩文）",
+            "EUC-KR（韩文）"
+    };
+    private static final String[] ENCODING_CHARSETS = {
+            null,
+            "UTF-8",
+            "UTF-16LE",
+            "UTF-16BE",
+            "GB18030",
+            "Big5",
+            "windows-31j",
+            "EUC-JP",
+            "x-windows-949",
+            "EUC-KR"
+    };
+
     private static final String PREFS = "lrc_editor_mobile";
     private static final String PREF_DARK = "dark_mode";
     private static final String PREF_AUTO_SYNC = "auto_scroll";
@@ -92,11 +118,14 @@ public final class MainActivity extends Activity {
             "content_move_transfer";
     private static final String STATE_DOCUMENT = "document_text";
     private static final String STATE_LRC_URI = "lrc_uri";
+    private static final String STATE_LYRICS_SOURCE_URI = "lyrics_source_uri";
     private static final String STATE_LRC_NAME = "lrc_name";
     private static final String STATE_AUDIO_URI = "audio_uri";
     private static final String STATE_AUDIO_NAME = "audio_name";
     private static final String STATE_ENCODING = "encoding";
     private static final String STATE_BOM = "bom";
+    private static final String STATE_MANUAL_ENCODING = "manual_encoding";
+    private static final String STATE_MANUAL_ENCODING_LABEL = "manual_encoding_label";
     private static final String STATE_OFFSET = "offset";
     private static final String STATE_DIRTY = "dirty";
     private static final String STATE_CHUNKED = "chunked";
@@ -127,10 +156,13 @@ public final class MainActivity extends Activity {
     private String pendingDocumentExtension = "lrc";
 
     private Uri lrcUri;
+    private Uri lyricsSourceUri;
     private Uri audioUri;
     private String lrcName;
     private String audioName;
     private String encoding = "UTF-8";
+    private String manualEncodingCharset;
+    private String manualEncodingLabel = "自动检测";
     private boolean bom;
     private long durationMs;
     private long currentPositionMs;
@@ -468,6 +500,7 @@ public final class MainActivity extends Activity {
         addMenuAction(labels, actions,
                 autoExpand > 0 ? "自动扩选 " + autoExpand + " 行" : "自动扩选 0 行",
                 this::showAutoExpandDialog);
+        addMenuAction(labels, actions, "编码：" + manualEncodingLabel, this::showEncodingDialog);
         addMenuAction(labels, actions, "外观", this::showAppearanceDialog);
         addMenuAction(labels, actions, "当前播放行颜色", this::showPreviewColorDialog);
         addMenuAction(labels, actions, "关于", this::showAbout);
@@ -485,7 +518,51 @@ public final class MainActivity extends Activity {
         actions.add(action);
     }
 
-    private void showAppearanceDialog() {
+    private void showEncodingDialog() {
+        int checked = 0;
+        for (int i = 1; i < ENCODING_CHARSETS.length; i++) {
+            if (ENCODING_CHARSETS[i] != null
+                    && ENCODING_CHARSETS[i].equals(manualEncodingCharset)) {
+                checked = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("导入编码")
+                .setSingleChoiceItems(ENCODING_LABELS, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    applyImportEncoding(ENCODING_CHARSETS[which], ENCODING_LABELS[which]);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applyImportEncoding(String charsetName, String label) {
+        if (lyricsSourceUri == null) {
+            manualEncodingCharset = charsetName;
+            manualEncodingLabel = label;
+            updateAllUi();
+            toast("已设置下次导入编码：" + label);
+            return;
+        }
+        if (document.isDirty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("重新读取文件")
+                    .setMessage("当前歌词尚未保存，按新编码重新读取会丢失未保存的修改。是否继续？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("继续", (dialog, which) ->
+                            reloadLyricsWithEncoding(charsetName, label))
+                    .show();
+            return;
+        }
+        reloadLyricsWithEncoding(charsetName, label);
+    }
+
+    private void reloadLyricsWithEncoding(String charsetName, String label) {
+        manualEncodingCharset = charsetName;
+        manualEncodingLabel = label;
+        loadLyrics(lyricsSourceUri, charsetName, label);
+    }    private void showAppearanceDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("外观")
                 .setSingleChoiceItems(new String[]{"深色模式", "浅色模式"},
@@ -851,12 +928,19 @@ public final class MainActivity extends Activity {
     }
 
     private void loadLyrics(Uri uri) {
+        loadLyrics(uri, manualEncodingCharset, manualEncodingLabel);
+    }
+
+    private void loadLyrics(Uri uri, String charsetName, String label) {
+        lyricsSourceUri = uri;
         ioExecutor.execute(() -> {
             try {
                 LrcIo.ReadResult result;
                 try (InputStream input = getContentResolver().openInputStream(uri)) {
                     if (input == null) throw new IllegalStateException("无法读取文件");
-                    result = LrcIo.read(input);
+                    result = charsetName == null
+                            ? LrcIo.read(input)
+                            : LrcIo.read(input, Charset.forName(charsetName), label);
                 }
                 String name = displayName(uri);
                 List<LyricLine> imported =
@@ -869,6 +953,7 @@ public final class MainActivity extends Activity {
                         .endsWith(".lrc");
                 runOnUiThread(() -> {
                     document.load(normalized);
+                    lyricsSourceUri = uri;
                     lrcUri = associatedLrc ? uri : null;
                     lrcName = name;
                     encoding = result.encoding;
@@ -879,7 +964,7 @@ public final class MainActivity extends Activity {
                     adapter.notifyDataSetChanged();
                     lyricList.setSelection(0);
                     updateAllUi();
-                    toast("已导入 " + name);
+                    toast("已导入 " + name + "（" + result.encoding + "）");
                 });
             } catch (Throwable error) {
                 runOnUiThread(() -> toast("导入歌词失败：" + messageOf(error)));
@@ -1543,7 +1628,7 @@ public final class MainActivity extends Activity {
     private void updateStatusText() {
         String state = document.isDirty() ? "未保存" : "已保存";
         String audioState = audioName == null ? "无音频" : audioName;
-        statusText.setText(encoding + " · " + state + " · " + audioState
+        statusText.setText(encoding + (manualEncodingCharset == null ? " · 自动" : " · 手动") + " · " + state + " · " + audioState
                 + (selection.isEmpty() ? "" : " · 已选 " + selection.size() + " 行"));
     }
 
@@ -1691,6 +1776,7 @@ public final class MainActivity extends Activity {
         audio.pause();
         document.clear();
         lrcUri = null;
+        lyricsSourceUri = null;
         lrcName = null;
         selection.clear();
         playing.clear();
@@ -1709,12 +1795,25 @@ public final class MainActivity extends Activity {
         audioName = state.getString(STATE_AUDIO_NAME);
         encoding = state.getString(STATE_ENCODING, "UTF-8");
         bom = state.getBoolean(STATE_BOM, false);
+        manualEncodingCharset = state.getString(STATE_MANUAL_ENCODING);
+        manualEncodingLabel = state.getString(
+                STATE_MANUAL_ENCODING_LABEL,
+                manualEncodingCharset == null ? "自动检测" : manualEncodingCharset);
         String savedLrcUri = state.getString(STATE_LRC_URI);
         if (savedLrcUri != null) {
             try {
                 lrcUri = Uri.parse(savedLrcUri);
             } catch (Throwable ignored) {
             }
+        }
+        String savedSourceUri = state.getString(STATE_LYRICS_SOURCE_URI);
+        if (savedSourceUri != null) {
+            try {
+                lyricsSourceUri = Uri.parse(savedSourceUri);
+            } catch (Throwable ignored) {
+            }
+        } else {
+            lyricsSourceUri = lrcUri;
         }
         adapter.notifyDataSetChanged();
         updateAllUi();
@@ -1731,11 +1830,14 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         outState.putString(STATE_DOCUMENT, document.serialize(false));
         outState.putString(STATE_LRC_URI, lrcUri == null ? null : lrcUri.toString());
+        outState.putString(STATE_LYRICS_SOURCE_URI, lyricsSourceUri == null ? null : lyricsSourceUri.toString());
         outState.putString(STATE_LRC_NAME, lrcName);
         outState.putString(STATE_AUDIO_URI, audioUri == null ? null : audioUri.toString());
         outState.putString(STATE_AUDIO_NAME, audioName);
         outState.putString(STATE_ENCODING, encoding);
         outState.putBoolean(STATE_BOM, bom);
+        outState.putString(STATE_MANUAL_ENCODING, manualEncodingCharset);
+        outState.putString(STATE_MANUAL_ENCODING_LABEL, manualEncodingLabel);
         outState.putLong(STATE_OFFSET, document.getOffset());
         outState.putBoolean(STATE_DIRTY, document.isDirty());
         outState.putBoolean(STATE_CHUNKED, document.isChunked());

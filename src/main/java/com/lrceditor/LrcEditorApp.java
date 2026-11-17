@@ -39,6 +39,7 @@ import javafx.stage.Stage;
 import javafx.util.Duration;
 
 import java.io.File;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -94,6 +95,10 @@ public class LrcEditorApp extends Application {
                     ? "dark" : "light";
     private Color previewPlayingColor = loadPreviewPlayingColor();
     private File audioFile;
+    private File importedLyricsFile;
+    private String manualImportEncoding;
+    private String manualImportLabel = "自动检测";
+    private final Map<String, RadioMenuItem> encodingMenuItems = new LinkedHashMap<>();
     private MediaPlayer mediaPlayer;
     private Waveform waveform;
     private ExecutorService bgExecutor;
@@ -854,7 +859,7 @@ public class LrcEditorApp extends Application {
 
     private MenuBar buildMenuBar(Stage stage) {
         Menu file = new Menu("文件");
-        add(file, "新建",                       () -> { if (confirmDiscard()) { doc.clear(); refreshAll(); } });
+        add(file, "新建",                       () -> { if (confirmDiscard()) { doc.clear(); importedLyricsFile = null; refreshAll(); } });
         add(file, "导入歌词 / 字幕…  (Ctrl+O)",  () -> importLrc(stage));
         add(file, "导入音频…  (Ctrl+Shift+O)",   () -> importAudio(stage));
         file.getItems().add(new SeparatorMenuItem());
@@ -970,6 +975,7 @@ public class LrcEditorApp extends Application {
         }
         view.getItems().add(rotationSpeedMenu);
 
+        Menu encoding = buildEncodingMenu();
         Menu appearance = buildAppearanceMenu(stage);
 
         Menu help = new Menu("使用说明");
@@ -985,7 +991,7 @@ public class LrcEditorApp extends Application {
                               + "内置 jflac 解码器\n\n"
                               + "by 忆昔风依旧"));
 
-        MenuBar menuBar = new MenuBar(file, edit, video, view, appearance, help, about);
+        MenuBar menuBar = new MenuBar(file, edit, video, view, encoding, appearance, help, about);
         menuBar.getStyleClass().add("app-menu-bar");
         return menuBar;
     }
@@ -1016,6 +1022,65 @@ public class LrcEditorApp extends Application {
                 appearanceTheme, coverView == null ? null : coverView.getImage()).show();
     }
 
+    private Menu buildEncodingMenu() {
+        Menu menu = new Menu("编码");
+        ToggleGroup group = new ToggleGroup();
+        encodingMenuItems.clear();
+
+        RadioMenuItem auto = new RadioMenuItem("自动检测（多语歌词推荐）");
+        auto.setToggleGroup(group);
+        auto.setOnAction(e -> applyImportEncoding(null, "自动检测"));
+        encodingMenuItems.put("AUTO", auto);
+        menu.getItems().add(auto);
+        menu.getItems().add(new SeparatorMenuItem());
+
+        String[][] options = {
+                {"UTF-8", "UTF-8"},
+                {"UTF-16LE", "UTF-16 LE"},
+                {"UTF-16BE", "UTF-16 BE"},
+                {"GB18030", "GB18030 / GBK"},
+                {"Big5", "Big5（繁体中文）"},
+                {"windows-31j", "Shift_JIS / Windows-31J"},
+                {"EUC-JP", "EUC-JP（日文）"},
+                {"x-windows-949", "CP949 / Windows-949（韩文）"},
+                {"EUC-KR", "EUC-KR（韩文）"}
+        };
+        for (String[] option : options) {
+            final String charsetName = option[0];
+            final String label = option[1];
+            RadioMenuItem item = new RadioMenuItem(label);
+            item.setToggleGroup(group);
+            item.setOnAction(e -> applyImportEncoding(charsetName, label));
+            encodingMenuItems.put(charsetName, item);
+            menu.getItems().add(item);
+        }
+        syncEncodingMenuSelection();
+        return menu;
+    }
+
+    private void applyImportEncoding(String charsetName, String label) {
+        if (importedLyricsFile != null) {
+            if (doc.isDirty() && !confirmDiscard()) {
+                syncEncodingMenuSelection();
+                return;
+            }
+            if (importLrcFile(importedLyricsFile, charsetName, label)) {
+                manualImportEncoding = charsetName;
+                manualImportLabel = label;
+            }
+        } else {
+            manualImportEncoding = charsetName;
+            manualImportLabel = label;
+        }
+        syncEncodingMenuSelection();
+        refreshStatus();
+    }
+
+    private void syncEncodingMenuSelection() {
+        String key = manualImportEncoding == null ? "AUTO" : manualImportEncoding;
+        RadioMenuItem item = encodingMenuItems.get(key);
+        if (item != null) item.setSelected(true);
+    }
     private Menu buildAppearanceMenu(Stage stage) {
         Menu menu = new Menu("外观");
         ToggleGroup group = new ToggleGroup();
@@ -1483,7 +1548,12 @@ public class LrcEditorApp extends Application {
 
                 8. 保存编码
                 ----------------------------------------------------------------
-                  默认 UTF-8，导入时自动识别 UTF-8、GBK 和 BOM。
+                  默认 UTF-8，导出统一写 UTF-8。
+                  导入时自动识别 UTF-8、UTF-16（含/不含 BOM）、GB18030/GBK 和 Big5；
+                  日语支持 Shift_JIS/Windows-31J、EUC-JP，韩语支持 Windows-949（CP949）和 EUC-KR。
+                  顶部“编码”菜单可手动指定编码。当前已打开歌词时会立即按新编码重新读取；
+                  尚未打开文件时，所选编码会用于下一次导入。自动检测会恢复系统判断。
+                  中文、英文、韩文、日文混排的多语歌词建议保持“自动检测”；手动编码仅用于自动判断失败时。
                   “导出时写入 UTF-8 BOM”可提高老播放器兼容性。
 
                 9. FLAC 音频
@@ -2023,10 +2093,17 @@ public class LrcEditorApp extends Application {
         importLrcFile(f);
     }
 
-    private void importLrcFile(File f) {
+    private boolean importLrcFile(File f) {
+        return importLrcFile(f, manualImportEncoding, manualImportLabel);
+    }
+
+    private boolean importLrcFile(File f, String charsetName, String label) {
         rememberLastDirectory(f);
+        importedLyricsFile = f;
         try {
-            LrcIo.ReadResult r = LrcIo.read(f);
+            LrcIo.ReadResult r = charsetName == null
+                    ? LrcIo.read(f)
+                    : LrcIo.read(f, Charset.forName(charsetName), label);
             List<LyricLine> imported =
                     LyricImportParser.parse(r.text, f.getName());
             if (imported.isEmpty()) {
@@ -2040,8 +2117,10 @@ public class LrcEditorApp extends Application {
             doc.setBom(r.hasBom);
             refreshAll();
             loadCover(f);
+            return true;
         } catch (Exception ex) {
             alert("读取失败：" + ex.getMessage());
+            return false;
         }
     }
 
@@ -2575,7 +2654,7 @@ public class LrcEditorApp extends Application {
             saveStatusLabel.setText("✓ 已保存");
             saveStatusLabel.getStyleClass().add("is-saved");
         }
-        encodeLabel.setText("编码: " + doc.getEncoding() + (doc.hasBom() ? " (BOM)" : ""));
+        encodeLabel.setText("编码: " + doc.getEncoding() + (doc.hasBom() ? " (BOM)" : "") + (manualImportEncoding == null ? " · 自动" : " · 手动"));
         updateFileNames();
         updateLyricPreview(displayPlaybackSec(currentPlaybackSec()), true);
 

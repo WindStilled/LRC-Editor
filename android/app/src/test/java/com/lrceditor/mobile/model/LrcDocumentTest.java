@@ -211,7 +211,7 @@ public final class LrcDocumentTest {
 
         byte[] gbk = "[00:01.000]测试".getBytes(Charset.forName("GBK"));
         result = LrcIo.read(new ByteArrayInputStream(gbk));
-        assertEquals("GBK", result.encoding);
+        assertEquals("GB18030", result.encoding);
         assertFalse(result.hasBom);
         assertTrue(result.text.contains("测试"));
     }

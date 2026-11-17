@@ -152,6 +152,10 @@ if (-not $SkipSmokeTests) {
     if ($LASTEXITCODE -ne 0) {
         throw "Video export smoke test failed."
     }
+    & $java -cp ($testClasses + ";" + $testCp) com.lrceditor.Win7EncodingSmoke
+    if ($LASTEXITCODE -ne 0) {
+        throw "Text encoding smoke test failed."
+    }
 }
 
 $releaseDir = Reset-Directory (Join-Path $workspaceRoot "LRC-Editor-Win7-x64")
