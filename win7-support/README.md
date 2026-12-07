@@ -10,10 +10,30 @@ JavaFX 21 project remains unchanged.
 - Video engine: FFmpeg 4.4.1 essentials, including `ass`, `gblur`, `unsharp`,
   `colorlevels`, H.264 and AAC support.
 - FLAC: jFLAC Codec 1.5.2.
+- Embedded lyrics: FFmpeg metadata read/write for MP3, FLAC, M4A, OGG/Opus, WMA, MKA and WebM.
 - Target: Windows 7 SP1 x64.
 
 The Java sources were converted to Java 8 syntax. Help text now lives in UTF-8
 resources under `src/main/resources/help`.
+
+## Embedded lyrics
+
+The Help and export UI now support synchronized lyrics stored in audio tags.
+Export always writes standard LRC text to a new audio copy and never overwrites
+the source file.
+
+| Container | Metadata key | Export |
+| --- | --- | --- |
+| MP3 | `lyrics` | Supported |
+| FLAC | `LYRICS` | Supported |
+| M4A / MP4 | `lyrics` | Supported |
+| OGG / Opus | `LYRICS` | Supported |
+| WMA | `lyrics` | Supported |
+| MKA / WebM | `LYRICS` | Supported |
+| WAV / AIFF / APE / raw AAC | n/a | Not supported |
+
+Automatic import runs only when the lyric document is empty and the user has not
+explicitly created or imported lyrics.
 
 ## Build
 
@@ -40,8 +60,8 @@ The compatibility build is checked with:
 - JDK 8 compilation.
 - A JavaFX 8 interface snapshot.
 - The video settings window.
-- MP3 playback through JavaFX Media.
-- FLAC decoding through jFLAC.
+- MP3/WAV/FLAC/OGG/M4A/WMA playback and waveform extraction.
+- Embedded lyric tag write/read round trips for MP3, FLAC, M4A, OGG and WMA.
 - Real H.264/AAC exports with scrolling lyrics, texture processing, audio, and
   trim ranges.
 - Native import checks for Windows 8/10-only APIs in the JVM, JavaFX, launcher,

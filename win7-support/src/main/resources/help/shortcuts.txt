@@ -4,10 +4,10 @@
 
 【文件】
   Ctrl + O            导入歌词或字幕（.lrc / .txt / .srt / .ass）
-  Ctrl + Shift + O    导入音频（.mp3 / .wav / .flac）
+  Ctrl + Shift + O    导入常见音频（MP3/WAV/FLAC/M4A/OGG 等）
   拖入文件            等效导入；可同时拖入一个音频和一个歌词/字幕
   Ctrl + S            保存
-  Ctrl + Shift + S    导出歌词 / 字幕
+  Ctrl + Shift + S    导出歌词 / 字幕，或生成内嵌歌词音频
 
 【编辑】
   Ctrl + Z            撤销

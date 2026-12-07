@@ -47,6 +47,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.lrceditor.mobile.audio.AudioSession;
+import com.lrceditor.mobile.audio.AudioFormatSupport;
 import com.lrceditor.mobile.audio.WaveformExtractor;
 import com.lrceditor.mobile.model.LrcDocument;
 import com.lrceditor.mobile.model.LrcFileNames;
@@ -609,7 +610,8 @@ public final class MainActivity extends Activity {
     private void openAudioDocument() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("audio/*");
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, AudioFormatSupport.openMimeTypes());
         startActivityForResult(intent, REQUEST_OPEN_AUDIO);
     }
 
@@ -973,7 +975,14 @@ public final class MainActivity extends Activity {
     }
 
     private void loadAudio(Uri uri) {
-        audioName = displayName(uri);
+        String sourceName = displayName(uri);
+        String mimeType = getContentResolver().getType(uri);
+        if (!AudioFormatSupport.isSupported(sourceName, mimeType)) {
+            toast("不支持的音频格式。请使用 " + AudioFormatSupport.supportedLabel());
+            waveformView.setPlaceholder(getString(R.string.audio_waveform_unavailable));
+            return;
+        }
+        audioName = sourceName;
         waveformRequest++;
         waveformView.setWaveform(null, null, 0);
         waveformView.setPlaceholder("正在准备音频…");
@@ -1056,6 +1065,7 @@ public final class MainActivity extends Activity {
                             if (request != waveformRequest) return;
                             waveformView.setPlaceholder(
                                     getString(R.string.audio_waveform_unavailable));
+                            toast("波形分析失败：" + message);
                         });
                     }
                 }));

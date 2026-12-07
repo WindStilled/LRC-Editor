@@ -12,6 +12,9 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 
 public final class WaveformExtractor {
+    private static final int ENCODING_PCM_24BIT_PACKED = 21;
+    private static final int ENCODING_PCM_32BIT = 22;
+
     public interface Callback {
         void onProgress(int percent);
         void onWaveform(float[] minimum, float[] maximum, long durationMs);
@@ -44,10 +47,11 @@ public final class WaveformExtractor {
             }
             extractor.selectTrack(trackIndex);
             String mime = format.getString(MediaFormat.KEY_MIME);
-            int sampleRate = format.containsKey(MediaFormat.KEY_SAMPLE_RATE)
-                    ? format.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44_100;
-            long durationUs = format.containsKey(MediaFormat.KEY_DURATION)
-                    ? format.getLong(MediaFormat.KEY_DURATION) : 0;
+            int sampleRate = getInt(format, MediaFormat.KEY_SAMPLE_RATE, 44_100);
+            int channelCount = getInt(format, MediaFormat.KEY_CHANNEL_COUNT, 1);
+            long durationUs = getLong(format, MediaFormat.KEY_DURATION, 0);
+            int pcmEncoding = getInt(format, MediaFormat.KEY_PCM_ENCODING,
+                    AudioFormat.ENCODING_PCM_16BIT);
             int bucketSamples = Math.max(1, Math.round(sampleRate * bucketSeconds));
             int initialBuckets = durationUs > 0
                     ? Math.max(1, (int) Math.ceil(durationUs / 1_000_000.0 / bucketSeconds))
@@ -67,7 +71,6 @@ public final class WaveformExtractor {
             boolean outputDone = false;
             int bucket = 0;
             int bucketSampleCount = 0;
-            int pcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
             long lastProgressCheckUs = 0;
 
             while (!outputDone) {
@@ -91,12 +94,11 @@ public final class WaveformExtractor {
                 int outputIndex = codec.dequeueOutputBuffer(info, 10_000);
                 if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     MediaFormat outputFormat = codec.getOutputFormat();
-                    sampleRate = outputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)
-                            ? outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : sampleRate;
+                    sampleRate = getInt(outputFormat, MediaFormat.KEY_SAMPLE_RATE, sampleRate);
+                    channelCount = Math.max(1, Math.min(8,
+                            getInt(outputFormat, MediaFormat.KEY_CHANNEL_COUNT, channelCount)));
+                    pcmEncoding = getInt(outputFormat, MediaFormat.KEY_PCM_ENCODING, pcmEncoding);
                     bucketSamples = Math.max(1, Math.round(sampleRate * bucketSeconds));
-                    if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                        pcmEncoding = outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING);
-                    }
                 } else if (outputIndex >= 0) {
                     if (durationUs > 0 && info.presentationTimeUs - lastProgressCheckUs
                             >= durationUs / 100) {
@@ -110,23 +112,27 @@ public final class WaveformExtractor {
                         output.position(info.offset);
                         output.limit(info.offset + info.size);
                         output.order(ByteOrder.nativeOrder());
-                        while (output.remaining() >= (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2)) {
+                        int sampleBytes = sampleBytes(pcmEncoding);
+                        int frameBytes = sampleBytes * channelCount;
+                        while (output.remaining() >= frameBytes) {
                             while (bucket >= maximum.length) {
-                                minimum = Arrays.copyOf(minimum, minimum.length * 2);
-                                maximum = Arrays.copyOf(maximum, maximum.length * 2);
-                                Arrays.fill(minimum, minimum.length / 2,
-                                        minimum.length, 1f);
-                                Arrays.fill(maximum, maximum.length / 2,
-                                        maximum.length, -1f);
+                                int oldLength = maximum.length;
+                                minimum = Arrays.copyOf(minimum, oldLength * 2);
+                                maximum = Arrays.copyOf(maximum, oldLength * 2);
+                                Arrays.fill(minimum, oldLength, minimum.length, 1f);
+                                Arrays.fill(maximum, oldLength, maximum.length, -1f);
                             }
-                            float sample;
-                            if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                                sample = output.getFloat();
-                            } else {
-                                sample = output.getShort() / 32768f;
+                            float frameMin = 1f;
+                            float frameMax = -1f;
+                            for (int channel = 0; channel < channelCount; channel++) {
+                                float sample = readSample(output, pcmEncoding);
+                                if (Float.isNaN(sample) || Float.isInfinite(sample)) sample = 0f;
+                                sample = Math.max(-1f, Math.min(1f, sample));
+                                if (sample < frameMin) frameMin = sample;
+                                if (sample > frameMax) frameMax = sample;
                             }
-                            maximum[bucket] = Math.max(maximum[bucket], sample);
-                            minimum[bucket] = Math.min(minimum[bucket], sample);
+                            maximum[bucket] = Math.max(maximum[bucket], frameMax);
+                            minimum[bucket] = Math.min(minimum[bucket], frameMin);
                             bucketSampleCount++;
                             if (bucketSampleCount >= bucketSamples) {
                                 bucket++;
@@ -157,9 +163,8 @@ public final class WaveformExtractor {
                     finalMax[i] = Math.min(1f, maximum[i]);
                 }
             }
-            long durationMs = durationUs > 0
-                    ? durationUs / 1000
-                    : Math.round(bucketCount * bucketSeconds * 1000);
+            long durationMs = durationUs > 0 ? durationUs / 1000
+                    : Math.round(bucketCount * bucketSamples * 1000.0 / sampleRate);
             callback.onWaveform(finalMin, finalMax, durationMs);
         } catch (Throwable error) {
             callback.onError(error.getMessage() == null
@@ -180,5 +185,50 @@ public final class WaveformExtractor {
                 }
             }
         }
+    }
+
+    private static int getInt(MediaFormat format, String key, int fallback) {
+        try {
+            return format.containsKey(key) ? format.getInteger(key) : fallback;
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    private static long getLong(MediaFormat format, String key, long fallback) {
+        try {
+            return format.containsKey(key) ? format.getLong(key) : fallback;
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    private static int sampleBytes(int encoding) {
+        if (encoding == AudioFormat.ENCODING_PCM_FLOAT
+                || encoding == ENCODING_PCM_32BIT) return 4;
+        if (encoding == ENCODING_PCM_24BIT_PACKED) return 3;
+        if (encoding == AudioFormat.ENCODING_PCM_8BIT) return 1;
+        return 2;
+    }
+
+    private static float readSample(ByteBuffer input, int encoding) {
+        if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+            return input.getFloat();
+        }
+        if (encoding == ENCODING_PCM_32BIT) {
+            return input.getInt() / 2147483648f;
+        }
+        if (encoding == ENCODING_PCM_24BIT_PACKED) {
+            int low = input.get() & 0xFF;
+            int middle = input.get() & 0xFF;
+            int high = input.get() & 0xFF;
+            int value = low | (middle << 8) | (high << 16);
+            if ((value & 0x800000) != 0) value |= 0xFF000000;
+            return value / 8388608f;
+        }
+        if (encoding == AudioFormat.ENCODING_PCM_8BIT) {
+            return ((input.get() & 0xFF) - 128) / 128f;
+        }
+        return input.getShort() / 32768f;
     }
 }

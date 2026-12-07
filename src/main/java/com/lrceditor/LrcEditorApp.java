@@ -95,7 +95,10 @@ public class LrcEditorApp extends Application {
                     ? "dark" : "light";
     private Color previewPlayingColor = loadPreviewPlayingColor();
     private File audioFile;
+    private boolean directPlaybackFallbackAttempted;
     private File importedLyricsFile;
+    private boolean lyricsDocumentExplicitlyCreated;
+    private boolean lyricsFromEmbeddedAudio;
     private String manualImportEncoding;
     private String manualImportLabel = "自动检测";
     private final Map<String, RadioMenuItem> encodingMenuItems = new LinkedHashMap<>();
@@ -859,7 +862,7 @@ public class LrcEditorApp extends Application {
 
     private MenuBar buildMenuBar(Stage stage) {
         Menu file = new Menu("文件");
-        add(file, "新建",                       () -> { if (confirmDiscard()) { doc.clear(); importedLyricsFile = null; refreshAll(); } });
+        add(file, "新建",                       () -> { if (confirmDiscard()) { doc.clear(); importedLyricsFile = null; lyricsDocumentExplicitlyCreated = true; lyricsFromEmbeddedAudio = false; refreshAll(); } });
         add(file, "导入歌词 / 字幕…  (Ctrl+O)",  () -> importLrc(stage));
         add(file, "导入音频…  (Ctrl+Shift+O)",   () -> importAudio(stage));
         file.getItems().add(new SeparatorMenuItem());
@@ -1273,6 +1276,7 @@ public class LrcEditorApp extends Application {
                 一、基本流程
                 ----------------------------------------------------------------
                   1) 导入音频：Ctrl+Shift+O，等待媒体和波形准备完成。
+                     如果当前没有主动新建或导入歌词，软件会自动尝试读取音频中的内嵌歌词。
                   2) 导入歌词或字幕：Ctrl+O；支持 LRC、网易云多语 LRC、
                      SRT 和 ASS，导入后自动转换为可编辑的普通 LRC 行。
                      也可以直接把音频、歌词或字幕文件拖入主窗口。
@@ -1324,7 +1328,7 @@ public class LrcEditorApp extends Application {
                   · 单击波形：跳转到对应时间。
                   · 单击绿色 ▶：跳到该时间戳组。
                   · 播放结束后，波形会平滑回到开头。
-                  · 导入较大的 FLAC 时，波形分析可能需要一段时间；界面会显示进度，
+                  · 导入较大的压缩音频时，波形分析可能需要一段时间；界面会显示进度，
                     请等待完成后再进行精细定位。
 
                 四、顶部滚动歌词预览
@@ -1408,6 +1412,12 @@ public class LrcEditorApp extends Application {
                   · Ctrl+S：保存歌词。
                   · Ctrl+Shift+S：打开导出歌词 / 字幕窗口。
                   · “导出歌词 / 字幕”可选择 LRC、网易云多语 LRC、SRT 或 ASS。
+                  · 勾选“歌曲内嵌模式”可生成一份带歌词标签的新音频副本，不会覆盖原始音频。
+                    “文件命名”选项始终显示，启用内嵌模式后可用；默认添加“（内嵌歌词）”，取消勾选可移除；
+                    无标注默认输出到歌曲目录下的“内嵌歌词”子目录，避免与原始音频同名。
+                    内嵌模式固定写入标准同步 LRC；不支持把 SRT/ASS 直接作为音频歌词标签。
+                    支持 MP3、FLAC、M4A、OGG/Opus、WMA、MKA、WebM；WAV/AIFF/APE/AAC 不提供内嵌写入。
+                    内嵌导出直接复制原始音频流，不经过 48 kHz/16-bit 播放缓存；例如 96 kHz/24-bit FLAC 仍保持无损。
                   · 导入 SRT/ASS 后会转换为普通 LRC；不会绑定原字幕文件，
                     可继续编辑并通过统一导出窗口重新选择格式。
                   · 网易云多语 LRC 默认可使用窄空格合并相同时间戳歌词。
@@ -1460,7 +1470,7 @@ public class LrcEditorApp extends Application {
                   Ctrl + Shift + O    导入音频（.mp3 / .wav / .flac）
                   拖入文件            等效导入；可同时拖入一个音频和一个歌词/字幕
                   Ctrl + S            保存
-                  Ctrl + Shift + S    导出歌词 / 字幕
+                  Ctrl + Shift + S    导出歌词 / 字幕，或生成内嵌歌词音频
 
                 【编辑】
                   Ctrl + Z            撤销
@@ -1546,7 +1556,7 @@ public class LrcEditorApp extends Application {
                   输入的是目标偏移量，不是每次改动量。
                   输入 0 会恢复为最初导入时的时间戳。
 
-                8. 保存编码
+                8. 保存编码与内嵌歌词
                 ----------------------------------------------------------------
                   默认 UTF-8，导出统一写 UTF-8。
                   导入时自动识别 UTF-8、UTF-16（含/不含 BOM）、GB18030/GBK 和 Big5；
@@ -1555,11 +1565,21 @@ public class LrcEditorApp extends Application {
                   尚未打开文件时，所选编码会用于下一次导入。自动检测会恢复系统判断。
                   中文、英文、韩文、日文混排的多语歌词建议保持“自动检测”；手动编码仅用于自动判断失败时。
                   “导出时写入 UTF-8 BOM”可提高老播放器兼容性。
+                  内嵌歌词优先读取 lyrics、LYRICS、UNSYNCEDLYRICS 等标签。
+                  内嵌导出固定使用标准同步 LRC，并生成新音频文件，不覆盖原音频。
+                  可勾选“文件名添加（内嵌歌词）”；取消后输出文件名不再带该标注。
+                  MP3、FLAC、M4A、OGG/Opus、WMA、MKA、WebM 支持写入；
+                  WAV、AIFF、APE 和裸 AAC 不支持标准歌词标签写入。
+                  内嵌导出使用原始音频流复制，不受 48 kHz/16-bit 播放缓存影响。
 
-                9. FLAC 音频
+                9. 音频格式与波形
                 ----------------------------------------------------------------
-                  首次使用时优先用内置 FFmpeg 后台转码为临时 WAV；FFmpeg 不可用时使用 jFLAC 流式解码。
-                  大文件不会把整首 PCM 一次性放进内存，处理时间取决于文件长度，期间界面保持可用。
+                  支持 MP3、WAV、FLAC、M4A、AAC、OGG、OPUS、WMA、AIFF、APE、MKA。
+                  MP3 和标准 PCM WAV 直接播放；压缩 WAV 及其他格式由 FFmpeg 转为缓存 PCM WAV。
+                  缓存 WAV 统一为 48 kHz、16-bit、双声道传统 PCM，避免 JavaFX 把 96 kHz/24-bit 或 EXTENSIBLE WAV 误判为压缩格式。
+                  波形统一由 FFmpeg 流式输出低采样率 PCM，不会先生成整首临时 WAV，也不会把整首 PCM 放进内存。
+                  若 JavaFX 仍拒绝直读某个 WAV，播放会后台强制转为 PCM WAV 并自动重试一次。
+                  音频含内嵌歌词时，只有当前歌词为空且未主动新建/导入歌词时才会自动导入。
 
                 10. 撤销栈
                 ----------------------------------------------------------------
@@ -2115,6 +2135,8 @@ public class LrcEditorApp extends Application {
             doc.load(normalized, associatedLrc);
             doc.setEncoding(r.encoding);
             doc.setBom(r.hasBom);
+            lyricsDocumentExplicitlyCreated = true;
+            lyricsFromEmbeddedAudio = false;
             refreshAll();
             loadCover(f);
             return true;
@@ -2124,14 +2146,42 @@ public class LrcEditorApp extends Application {
         }
     }
 
-    // =====================================================================
+    private void importEmbeddedLyricsIfNeeded(File audio) {
+        if (lyricsDocumentExplicitlyCreated || !doc.getLines().isEmpty()) return;
+        Task<String> task = new Task<>() {
+            @Override protected String call() throws Exception {
+                return EmbeddedLyrics.readLyrics(audio);
+            }
+        };
+        task.setOnSucceeded(event -> {
+            String text = task.getValue();
+            if (text == null || text.trim().isEmpty()) return;
+            if (lyricsDocumentExplicitlyCreated || !doc.getLines().isEmpty()) return;
+            try {
+                List<LyricLine> imported =
+                        LyricImportParser.parse(text, "embedded.lyrics.lrc");
+                if (imported.isEmpty()) return;
+                String normalized = LyricImportParser.toLrcText(imported);
+                doc.load(normalized, null);
+                doc.setEncoding("内嵌歌词");
+                doc.setBom(false);
+                lyricsFromEmbeddedAudio = true;
+                refreshAll();
+            } catch (Exception error) {
+                System.err.println("内嵌歌词解析失败：" + error.getMessage());
+            }
+        });
+        task.setOnFailed(event ->
+                System.err.println("内嵌歌词读取失败：" + task.getException()));
+        bgExecutor.submit(task);
+    }    // =====================================================================
     // 导入音频
     // =====================================================================
     private void importAudio(Stage stage) {
         FileChooser fc = new FileChooser();
         fc.setTitle("选择音频文件");
         fc.getExtensionFilters().add(
-                new FileChooser.ExtensionFilter("音频", "*.mp3", "*.wav", "*.flac"));
+                new FileChooser.ExtensionFilter("常见音频", "*.mp3", "*.wav", "*.wave", "*.flac", "*.m4a", "*.aac", "*.ogg", "*.opus", "*.wma", "*.aiff", "*.aif", "*.ape", "*.mka"));
         configureFileChooserDirectory(fc);
         File f = fc.showOpenDialog(stage);
         if (f == null) return;
@@ -2141,6 +2191,7 @@ public class LrcEditorApp extends Application {
     private void importAudioFile(File f) {
         rememberLastDirectory(f);
         audioFile = f;
+        directPlaybackFallbackAttempted = false;
 
         if (mediaPlayer != null) { mediaPlayer.dispose(); mediaPlayer = null; }
         cancelEndRewindAnimation();
@@ -2162,7 +2213,8 @@ public class LrcEditorApp extends Application {
         prepTask.setOnSucceeded(e -> {
             File playable = prepTask.getValue();
             startPlayback(playable);
-            startWaveform(f);
+            startWaveform(playable);
+            importEmbeddedLyricsIfNeeded(f);
         });
         prepTask.setOnFailed(e -> {
             waveProgress.setVisible(false);
@@ -2215,7 +2267,7 @@ public class LrcEditorApp extends Application {
             if (audio != null) importAudioFile(audio);
             if (lyrics != null) importLrcFile(lyrics);
             if (supported == 0) {
-                alert("不支持该文件。可拖入 MP3/WAV/FLAC，"
+                alert("不支持该文件。可拖入常见音频（MP3/WAV/FLAC/M4A/OGG 等），"
                         + "或 LRC/TXT/SRT/ASS。");
             } else if (skipped > 0) {
                 alert("已导入首个音频和首个歌词/字幕文件，"
@@ -2234,9 +2286,7 @@ public class LrcEditorApp extends Application {
     }
 
     private boolean isAudioFile(File file) {
-        String name = file.getName().toLowerCase(Locale.ROOT);
-        return name.endsWith(".mp3") || name.endsWith(".wav")
-                || name.endsWith(".flac");
+        return AudioIo.isSupportedAudio(file);
     }
 
     private boolean isLyricFile(File file) {
@@ -2256,6 +2306,7 @@ public class LrcEditorApp extends Application {
             mediaPlayer = new MediaPlayer(media);
             mediaPlayer.setOnReady(() -> timeLabel.setText(
                     "00:00.000 / " + LrcIo.formatDuration(mediaPlayer.getTotalDuration().toSeconds())));
+            mediaPlayer.setOnError(() -> handlePlaybackError(playable));
             mediaPlayer.setOnEndOfMedia(() -> {
                 double totalSec = mediaPlayer.getTotalDuration().toSeconds();
                 mediaPlayer.stop();
@@ -2264,8 +2315,45 @@ public class LrcEditorApp extends Application {
                 startEndRewindAnimation(totalSec);
             });
         } catch (Exception ex) {
-            alert("播放失败：" + ex.getMessage());
+            if (!tryForcedPlaybackFallback(playable)) {
+                alert("播放失败：" + ex.getMessage());
+            }
         }
+    }
+
+    private void handlePlaybackError(File attempted) {
+        Throwable error = mediaPlayer == null ? null : mediaPlayer.getError();
+        String message = error == null ? "未知媒体错误"
+                : error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        if (tryForcedPlaybackFallback(attempted)) return;
+        alert("播放失败：" + message);
+    }
+
+    private boolean tryForcedPlaybackFallback(File attempted) {
+        if (directPlaybackFallbackAttempted || audioFile == null
+                || attempted == null || !attempted.equals(audioFile)) {
+            return false;
+        }
+        directPlaybackFallbackAttempted = true;
+        if (mediaPlayer != null) {
+            mediaPlayer.setOnError(null);
+            try {
+                mediaPlayer.dispose();
+            } catch (RuntimeException ignored) {
+            }
+            mediaPlayer = null;
+        }
+        Task<File> retry = new Task<File>() {
+            @Override protected File call() throws Exception {
+                return AudioIo.preparePlayableForced(audioFile);
+            }
+        };
+        retry.setOnSucceeded(event -> startPlayback(retry.getValue()));
+        retry.setOnFailed(event -> alert("音频解码失败："
+                + retry.getException().getMessage()));
+        bgExecutor.submit(retry);
+        return true;
     }
 
     private void startWaveform(File source) {
@@ -2283,6 +2371,7 @@ public class LrcEditorApp extends Application {
             waveProgress.setVisible(false);
             waveProgress.progressProperty().unbind();
             System.err.println("波形生成失败：" + task.getException());
+            alert("波形生成失败：" + task.getException().getMessage());
         });
         bgExecutor.submit(task);
     }
@@ -2630,7 +2719,7 @@ public class LrcEditorApp extends Application {
     }
 
     private void exportLrc(Stage stage) {
-        LrcExportDialog.show(stage, doc, bomOnExport, "dark".equals(appearanceTheme));
+        LrcExportDialog.show(stage, doc, audioFile, bomOnExport, "dark".equals(appearanceTheme));
     }
 
     // =====================================================================
@@ -2654,7 +2743,13 @@ public class LrcEditorApp extends Application {
             saveStatusLabel.setText("✓ 已保存");
             saveStatusLabel.getStyleClass().add("is-saved");
         }
-        encodeLabel.setText("编码: " + doc.getEncoding() + (doc.hasBom() ? " (BOM)" : "") + (manualImportEncoding == null ? " · 自动" : " · 手动"));
+        if (lyricsFromEmbeddedAudio) {
+            encodeLabel.setText("歌词: 音频内嵌");
+        } else {
+            encodeLabel.setText("编码: " + doc.getEncoding()
+                    + (doc.hasBom() ? " (BOM)" : "")
+                    + (manualImportEncoding == null ? " · 自动" : " · 手动"));
+        }
         updateFileNames();
         updateLyricPreview(displayPlaybackSec(currentPlaybackSec()), true);
 
@@ -2676,7 +2771,9 @@ public class LrcEditorApp extends Application {
 
     private void updateFileNames() {
         String a = audioFile == null ? "—" : audioFile.getName();
-        String l = doc.getFile() == null ? "—" : doc.getFile().getName();
+        String l = lyricsFromEmbeddedAudio
+                ? "内嵌（" + a + "）"
+                : doc.getFile() == null ? "—" : doc.getFile().getName();
         fileNamesLabel.setText("音频: " + a + "   歌词: " + l);
     }
 

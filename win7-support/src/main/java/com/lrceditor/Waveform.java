@@ -2,27 +2,40 @@ package com.lrceditor;
 
 import javafx.concurrent.Task;
 
-import javax.sound.sampled.AudioFormat;
-import javax.sound.sampled.AudioInputStream;
-import javax.sound.sampled.AudioSystem;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 public class Waveform {
     public final float[] min;
     public final float[] max;
-    public final double  secPerBucket;
+    public final double secPerBucket;
 
     public Waveform(float[] min, float[] max, double secPerBucket) {
-        this.min = min; this.max = max; this.secPerBucket = secPerBucket;
+        this.min = min;
+        this.max = max;
+        this.secPerBucket = secPerBucket;
     }
-    public int bucketCount() { return min.length; }
+
+    public int bucketCount() {
+        return min.length;
+    }
 }
 
-/** 后台线程执行；每帧 progressProperty 可驱动进度条 */
+/** 后台线程执行；所有音频统一使用 FFmpeg 流式输出低采样率 PCM。 */
 class WaveformTask extends Task<Waveform> {
-    private final File   file;
+    private static final int ANALYSIS_RATE = 8000;
+    private static final int BYTES_PER_SECOND = ANALYSIS_RATE * 2;
+
+    private final File file;
     private final double bucketSec;
 
     WaveformTask(File file, double bucketSec) {
@@ -32,48 +45,117 @@ class WaveformTask extends Task<Waveform> {
 
     @Override
     protected Waveform call() throws Exception {
-        File src = AudioIo.preparePlayable(file);           // FLAC 会在这里变成临时 WAV
+        // FFmpeg handles PCM and compressed WAVE consistently across codecs.
+        return analyzeWithFfmpeg(file);
+    }
 
-        try (AudioInputStream in = AudioSystem.getAudioInputStream(src)) {
-            AudioFormat f = in.getFormat();
-            // 统一转成 16-bit 单声道 PCM 便于分析
-            AudioFormat pcm = new AudioFormat(
-                    AudioFormat.Encoding.PCM_SIGNED,
-                    f.getSampleRate(), 16, 1, 2, f.getSampleRate(), false);
+    private Waveform analyzeWithFfmpeg(File source) throws Exception {
+        Path ffmpeg = LyricVideoExporter.findFfmpeg();
+        if (ffmpeg == null) {
+            throw new IOException("未找到 FFmpeg，无法分析 " + source.getName() + " 的波形");
+        }
 
-            try (AudioInputStream conv = AudioSystem.getAudioInputStream(pcm, in)) {
-                int bytesPerSec = (int) (f.getSampleRate() * 2);
-                int chunkBytes  = Math.max(2, (int) (bytesPerSec * bucketSec));
+        List<String> command = Arrays.asList(
+                ffmpeg.toString(),
+                "-hide_banner",
+                "-loglevel", "error",
+                "-nostdin",
+                "-i", source.getAbsolutePath(),
+                "-map", "0:a:0",
+                "-vn",
+                "-ac", "1",
+                "-ar", String.valueOf(ANALYSIS_RATE),
+                "-acodec", "pcm_s16le",
+                "-f", "s16le",
+                "pipe:1");
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.redirectErrorStream(false);
+        Process process = builder.start();
+        ByteArrayOutputStream errorLog = new ByteArrayOutputStream();
+        Thread errorReader = startErrorReader(process, errorLog);
 
-                byte[] buf = new byte[chunkBytes];
-                List<float[]> buckets = new ArrayList<>();
-
-                long totalEstimate = src.length();   // 粗估，用来更新进度
-                long readTotal = 0;
-                int n;
-
-                while ((n = conv.read(buf)) > 0) {
-                    float mn = 0f, mx = 0f;
-                    for (int i = 0; i + 1 < n; i += 2) {
-                        short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
-                        float v = s / 32768f;
-                        if (v < mn) mn = v;
-                        if (v > mx) mx = v;
-                    }
-                    buckets.add(new float[]{mn, mx});
-                    readTotal += n;
-                    updateProgress(readTotal, totalEstimate > 0 ? totalEstimate : -1);
-                }
-
-                int k = buckets.size();
-                float[] mins = new float[k], maxs = new float[k];
-                for (int i = 0; i < k; i++) {
-                    mins[i] = buckets.get(i)[0];
-                    maxs[i] = buckets.get(i)[1];
-                }
-                double secPerBucket = (k == 0) ? bucketSec : (double) readTotal / bytesPerSec / k;
-                return new Waveform(mins, maxs, secPerBucket);
+        try {
+            Waveform waveform;
+            try (InputStream pcm = new BufferedInputStream(process.getInputStream())) {
+                waveform = collect(pcm, -1L);
             }
+            int exit;
+            try {
+                exit = process.waitFor();
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new IOException("波形分析被中断", error);
+            }
+            errorReader.join(1000L);
+            if (isCancelled()) throw new CancellationException("波形分析已取消");
+            if (exit != 0 || waveform.bucketCount() == 0) {
+                String details = errorLog.toString(StandardCharsets.UTF_8.name()).trim();
+                throw new IOException("FFmpeg 波形解码失败"
+                        + (details.isEmpty() ? "" : "：" + details));
+            }
+            return waveform;
+        } finally {
+            closeProcess(process);
+        }
+    }
+
+    private Waveform collect(InputStream input, long totalEstimate) throws IOException {
+        int chunkBytes = Math.max(2, (int) Math.round(BYTES_PER_SECOND * bucketSec));
+        byte[] buffer = new byte[chunkBytes];
+        List<float[]> buckets = new ArrayList<>();
+        long readTotal = 0L;
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            if (isCancelled()) throw new CancellationException("波形分析已取消");
+            if (count < 2) continue;
+            float min = 0f;
+            float max = 0f;
+            for (int i = 0; i + 1 < count; i += 2) {
+                short sample = (short) ((buffer[i] & 0xFF) | (buffer[i + 1] << 8));
+                float value = sample / 32768f;
+                if (value < min) min = value;
+                if (value > max) max = value;
+            }
+            buckets.add(new float[]{min, max});
+            readTotal += count;
+            if (totalEstimate > 0) {
+                updateProgress(Math.min(readTotal, totalEstimate), totalEstimate);
+            }
+        }
+
+        int size = buckets.size();
+        float[] mins = new float[size];
+        float[] maxs = new float[size];
+        for (int i = 0; i < size; i++) {
+            mins[i] = buckets.get(i)[0];
+            maxs[i] = buckets.get(i)[1];
+        }
+        double seconds = readTotal / (double) BYTES_PER_SECOND;
+        double perBucket = size == 0 ? bucketSec : seconds / size;
+        return new Waveform(mins, maxs, perBucket);
+    }
+
+    private static Thread startErrorReader(Process process, ByteArrayOutputStream log) {
+        Thread thread = new Thread(() -> {
+            byte[] buffer = new byte[2048];
+            int count;
+            try (InputStream error = process.getErrorStream()) {
+                while ((count = error.read(buffer)) != -1) {
+                    log.write(buffer, 0, count);
+                }
+            } catch (IOException ignored) {
+                // The exit code and captured partial log are sufficient for diagnosis.
+            }
+        }, "lrc-waveform-ffmpeg-errors");
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    private static void closeProcess(Process process) {
+        try {
+            if (process.isAlive()) process.destroy();
+        } catch (RuntimeException ignored) {
         }
     }
 }

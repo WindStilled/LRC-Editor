@@ -147,6 +147,34 @@ if (-not $SkipSmokeTests) {
     $java = Join-Path $Jdk8Home "bin\java.exe"
     $testRoot = Join-Path $workRoot "smoke"
     New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
+    $audioDir = Join-Path $testRoot "audio-formats"
+    New-Item -ItemType Directory -Path $audioDir -Force | Out-Null
+    $toneWav = Join-Path $audioDir "tone.wav"
+    & $FfmpegExe -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:duration=2" -ac 2 -ar 44100 $toneWav
+    if ($LASTEXITCODE -ne 0) { throw "Test WAV generation failed." }
+    & $FfmpegExe -hide_banner -loglevel error -y -i $toneWav -c:a adpcm_ima_wav (Join-Path $audioDir "tone-adpcm.wav")
+    if ($LASTEXITCODE -ne 0) { throw "Test compressed WAV generation failed." }
+    & $FfmpegExe -hide_banner -loglevel error -y -i $toneWav -c:a libmp3lame -q:a 5 (Join-Path $audioDir "tone.mp3")
+    if ($LASTEXITCODE -ne 0) { throw "Test MP3 generation failed." }
+    & $FfmpegExe -hide_banner -loglevel error -y -i $toneWav -c:a flac (Join-Path $audioDir "tone.flac")
+    if ($LASTEXITCODE -ne 0) { throw "Test FLAC generation failed." }
+    & $FfmpegExe -hide_banner -loglevel error -y -i $toneWav -c:a libvorbis (Join-Path $audioDir "tone.ogg")
+    if ($LASTEXITCODE -ne 0) { throw "Test OGG generation failed." }
+    & $FfmpegExe -hide_banner -loglevel error -y -i $toneWav -c:a aac -b:a 128k (Join-Path $audioDir "tone.m4a")
+    if ($LASTEXITCODE -ne 0) { throw "Test M4A generation failed." }
+    & $FfmpegExe -hide_banner -loglevel error -y -i $toneWav -c:a wmav2 (Join-Path $audioDir "tone.wma")
+    if ($LASTEXITCODE -ne 0) { throw "Test WMA generation failed." }
+    & $java "-Dlrceditor.ffmpeg=$FfmpegExe" -cp ($testClasses + ";" + $testCp) `
+        com.lrceditor.Win7AudioFormatSmoke $audioDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Audio format and waveform smoke test failed."
+    }
+    $embeddedDir = Join-Path $testRoot "embedded-lyrics"
+    & $java "-Dlrceditor.ffmpeg=$FfmpegExe" -cp ($testClasses + ";" + $testCp) `
+        com.lrceditor.Win7EmbeddedLyricsSmoke $audioDir $embeddedDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Embedded lyric smoke test failed."
+    }
     $video = Join-Path $testRoot "scroll-texture.mp4"
     & $java -cp ($testClasses + ";" + $testCp) com.lrceditor.Win7VideoExportSmoke $video
     if ($LASTEXITCODE -ne 0) {
