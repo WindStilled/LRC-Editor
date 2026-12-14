@@ -101,7 +101,7 @@ $packagerCommand = '"' + $packager + '" -deploy -native image ' +
     '-name "LRC Editor Win7" -appclass com.lrceditor.LrcEditorApp ' +
     '-srcdir "' + $stageDir + '" -srcfiles "LRC-Editor-Win7.jar" ' +
     '-outdir "' + $deployDir + '" -outfile "LRC Editor Win7" ' +
-    '-BmainJar=LRC-Editor-Win7.jar -BappVersion=5.6 ' +
+    '-BmainJar=LRC-Editor-Win7.jar -BappVersion=6.0 ' +
     '-Bicon="' + $IconFile + '"'
 & cmd.exe /d /s /c $packagerCommand
 if ($LASTEXITCODE -ne 0) {
@@ -174,6 +174,12 @@ if (-not $SkipSmokeTests) {
         com.lrceditor.Win7EmbeddedLyricsSmoke $audioDir $embeddedDir
     if ($LASTEXITCODE -ne 0) {
         throw "Embedded lyric smoke test failed."
+    }
+    $metadataDir = Join-Path $testRoot "metadata"
+    & $java "-Dlrceditor.ffmpeg=$FfmpegExe" -cp ($testClasses + ";" + $testCp) `
+        com.lrceditor.Win7AudioMetadataSmoke (Join-Path $audioDir "tone.mp3") $metadataDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Audio metadata smoke test failed."
     }
     $video = Join-Path $testRoot "scroll-texture.mp4"
     & $java -cp ($testClasses + ";" + $testCp) com.lrceditor.Win7VideoExportSmoke $video

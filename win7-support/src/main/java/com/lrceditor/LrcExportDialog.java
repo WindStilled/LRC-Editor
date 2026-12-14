@@ -31,6 +31,7 @@ import javafx.stage.Stage;
 
 import java.io.File;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -86,6 +87,11 @@ public final class LrcExportDialog {
         embeddedSuffix.setTextFill(Color.web(textColor));
         embeddedSuffix.setStyle("-fx-font-size:14px;");
         embeddedSuffix.setDisable(true);
+        CheckBox rewriteMetadata = new CheckBox("重新写入歌曲元数据（生成音频副本）");
+        rewriteMetadata.setSelected(false);
+        rewriteMetadata.setDisable(audioFile == null || !audioFile.isFile());
+        rewriteMetadata.setTextFill(Color.web(textColor));
+        rewriteMetadata.setStyle("-fx-font-size:14px;");
 
         File suggested = defaultExportFile(document,
                 LyricExportFormatter.Format.LRC);
@@ -135,6 +141,7 @@ public final class LrcExportDialog {
         HBox formatRow = formRow("导出格式", formatCombo, textColor);
         HBox embeddedRow = formRow("歌曲内嵌", embeddedMode, textColor);
         HBox embeddedSuffixRow = formRow("文件命名", embeddedSuffix, textColor);
+        HBox rewriteMetadataRow = formRow("歌曲元数据", rewriteMetadata, textColor);
         Label pathLabel = formLabel("保存路径", textColor);
         Label hint = new Label();
         hint.setWrapText(true);
@@ -235,15 +242,17 @@ public final class LrcExportDialog {
         Runnable updateFormatControls = () -> {
             LyricExportFormatter.Format format = formatCombo.getValue();
             boolean embedding = embeddedMode.isSelected();
+            boolean rewrite = rewriteMetadata.isSelected();
+            boolean audioPackage = embedding || rewrite;
             boolean lrc = format == LyricExportFormatter.Format.LRC
                     || format == LyricExportFormatter.Format.NETEASE_LRC;
-            boolean netease = !embedding
+            boolean netease = !audioPackage
                     && format == LyricExportFormatter.Format.NETEASE_LRC;
-            boolean ass = !embedding && format == LyricExportFormatter.Format.ASS;
-            formatCombo.setDisable(embedding);
+            boolean ass = !audioPackage && format == LyricExportFormatter.Format.ASS;
+            formatCombo.setDisable(audioPackage);
             embeddedSuffix.setDisable(!embedding);
-            mergeButton.setVisible(embedding || lrc);
-            mergeButton.setManaged(embedding || lrc);
+            mergeButton.setVisible(embedding);
+            mergeButton.setManaged(embedding);
             separatorRow.setVisible(netease);
             separatorRow.setManaged(netease);
             separatorDetail.setVisible(netease);
@@ -256,10 +265,16 @@ public final class LrcExportDialog {
             fontRow2.setManaged(ass);
             colorRow.setVisible(ass);
             colorRow.setManaged(ass);
-            hint.setText(embedding
-                    ? "内嵌模式固定写入标准同步 LRC；直接复制原始音频流，不经过播放缓存，不会二次编码。支持 MP3、FLAC、M4A、OGG/Opus、WMA、MKA、WebM。"
-                    : formatHint(format));
-            if (!embedding) {
+            if (embedding && rewrite) {
+                hint.setText("将一次写入歌曲元数据和标准同步 LRC；直接复制原始音频流，不重新编码。");
+            } else if (embedding) {
+                hint.setText("内嵌模式固定写入标准同步 LRC；直接复制原始音频流，不经过播放缓存，不会二次编码。支持 MP3、FLAC、M4A、OGG/Opus、WMA、MKA、WebM。");
+            } else if (rewrite) {
+                hint.setText("只生成带当前元数据的音频副本，不写入歌词；音频流直接复制，不重新编码。");
+            } else {
+                hint.setText(formatHint(format));
+            }
+            if (!audioPackage) {
                 pathField.setText(replaceExtension(
                         pathField.getText(), format.extension));
             }
@@ -278,9 +293,20 @@ public final class LrcExportDialog {
                     candidate = embeddedFileWithoutMarker(audioFile).getAbsolutePath();
                 }
                 pathField.setText(candidate);
+            } else if (rewriteMetadata.isSelected() && audioFile != null) {
+                pathField.setText(metadataCopyFile(audioFile).getAbsolutePath());
             } else {
                 pathField.setText(defaultExportFile(
                         document, formatCombo.getValue()).getAbsolutePath());
+            }
+            updateFormatControls.run();
+        });
+        rewriteMetadata.selectedProperty().addListener((o, oldValue, newValue) -> {
+            if (!embeddedMode.isSelected() && audioFile != null) {
+                pathField.setText(newValue
+                        ? metadataCopyFile(audioFile).getAbsolutePath()
+                        : defaultExportFile(document, formatCombo.getValue())
+                        .getAbsolutePath());
             }
             updateFormatControls.run();
         });
@@ -317,9 +343,11 @@ public final class LrcExportDialog {
         browseButton.setOnAction(event -> {
             LyricExportFormatter.Format format = formatCombo.getValue();
             boolean embedding = embeddedMode.isSelected();
-            String extension = embedding
+            boolean rewrite = rewriteMetadata.isSelected();
+            boolean audioPackage = embedding || rewrite;
+            String extension = audioPackage
                     ? EmbeddedLyrics.extension(audioFile) : format.extension;
-            String filterName = embedding ? "内嵌歌词音频" : format.label;
+            String filterName = audioPackage ? "音频打包副本" : format.label;
             FileChooser chooser = new FileChooser();
             chooser.setTitle("选择导出位置");
             File current = new File(pathField.getText());
@@ -344,6 +372,7 @@ public final class LrcExportDialog {
                 formatRow,
                 embeddedRow,
                 embeddedSuffixRow,
+                rewriteMetadataRow,
                 pathLabel,
                 pathRow,
                 mergeButton,
@@ -381,13 +410,20 @@ public final class LrcExportDialog {
         exportButton.setOnAction(event -> {
             LyricExportFormatter.Format format = formatCombo.getValue();
             boolean embedding = embeddedMode.isSelected();
-            String extension = embedding
+            boolean rewrite = rewriteMetadata.isSelected();
+            boolean audioPackage = embedding || rewrite;
+            String extension = audioPackage
                     ? EmbeddedLyrics.extension(audioFile) : format.extension;
-            File fallback = embedding
-                    ? (embeddedSuffix.isSelected()
-                    ? EmbeddedLyrics.defaultExportFile(audioFile)
-                    : embeddedFileWithoutMarker(audioFile))
-                    : suggested;
+            File fallback;
+            if (embedding) {
+                fallback = embeddedSuffix.isSelected()
+                        ? EmbeddedLyrics.defaultExportFile(audioFile)
+                        : embeddedFileWithoutMarker(audioFile);
+            } else if (rewrite) {
+                fallback = metadataCopyFile(audioFile);
+            } else {
+                fallback = suggested;
+            }
             File target = normalizeTarget(
                     pathField.getText(), fallback.getName(), extension);
             if (target == null) {
@@ -408,11 +444,12 @@ public final class LrcExportDialog {
                 if (parent != null && !parent.exists() && !parent.mkdirs()) {
                     throw new IllegalStateException("无法创建保存目录");
                 }
-                if (embedding) {
-                    String lyricsText =
-                            LyricExportFormatter.buildLrc(document, merge[0]);
-                    exportEmbeddedAudio(stage, owner, audioFile, target,
-                            lyricsText, exportButton);
+                if (audioPackage) {
+                    String lyricsText = embedding
+                            ? LyricExportFormatter.buildLrc(document, merge[0])
+                            : null;
+                    exportAudioPackage(stage, owner, audioFile, target,
+                            lyricsText, rewrite, exportButton);
                     return;
                 }
                 LyricExportFormatter.Options options = readOptions(
@@ -452,12 +489,20 @@ public final class LrcExportDialog {
         stage.showAndWait();
     }
 
-    private static void exportEmbeddedAudio(Stage dialogStage, Stage owner,
-                                            File audio, File target, String lyrics,
-                                            Button exportButton) {
+    private static void exportAudioPackage(Stage dialogStage, Stage owner,
+                                          File audio, File target, String lyrics,
+                                          boolean rewriteMetadata,
+                                          Button exportButton) {
         Task<Void> task = new Task<Void>() {
             @Override protected Void call() throws Exception {
-                EmbeddedLyrics.write(audio, target, lyrics);
+                if (lyrics != null) {
+                    Map<String, String> metadata = rewriteMetadata
+                            ? AudioMetadata.read(audio) : null;
+                    EmbeddedLyrics.write(audio, target, lyrics, metadata);
+                } else if (rewriteMetadata) {
+                    AudioMetadata.writeCopy(audio, target,
+                            AudioMetadata.read(audio));
+                }
                 return null;
             }
         };
@@ -468,7 +513,7 @@ public final class LrcExportDialog {
             exportButton.setText("导出");
             dialogStage.close();
             Alert success = new Alert(Alert.AlertType.INFORMATION,
-                    "内嵌歌词音频已生成：\n" + target.getAbsolutePath(),
+                    "音频打包副本已生成：\n" + target.getAbsolutePath(),
                     ButtonType.OK);
             success.initOwner(owner);
             success.showAndWait();
@@ -477,7 +522,7 @@ public final class LrcExportDialog {
             exportButton.setDisable(false);
             exportButton.setText("导出");
             Throwable error = task.getException();
-            alert(dialogStage, "内嵌歌词导出失败："
+            alert(dialogStage, "音频打包失败："
                     + (error.getMessage() == null
                     ? error.getClass().getSimpleName() : error.getMessage()));
         });
@@ -599,7 +644,14 @@ public final class LrcExportDialog {
         return base + "." + extension;
     }
 
-    private static File embeddedFileWithoutMarker(File audio) {
+    private static File metadataCopyFile(File audio) {
+        String base = audio.getName();
+        int dot = base.lastIndexOf('.');
+        String ext = dot < 0 ? "" : base.substring(dot);
+        if (dot > 0) base = base.substring(0, dot);
+        File parent = audio.getAbsoluteFile().getParentFile();
+        return new File(parent, base + "（元数据）" + ext);
+    }    private static File embeddedFileWithoutMarker(File audio) {
         File parent = audio.getAbsoluteFile().getParentFile();
         File directory = new File(parent, "内嵌歌词");
         return new File(directory, audio.getName());

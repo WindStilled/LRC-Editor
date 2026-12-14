@@ -7,6 +7,8 @@ import android.os.Bundle;
 import android.util.Log;
 
 import java.io.File;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class AudioSmokeInstrumentation extends Instrumentation {
@@ -33,6 +35,9 @@ public final class AudioSmokeInstrumentation extends Instrumentation {
                 verifyPlayback(file);
                 Log.i(TAG, name + " playback and waveform passed");
             }
+            for (String name : names) {
+                verifyTagWrite(new File(dir, name));
+            }
             result.putString("result", "audioSmoke=passed files=" + names.length);
             Log.i(TAG, "audioSmoke=passed files=" + names.length);
         } catch (Throwable error) {
@@ -46,7 +51,25 @@ public final class AudioSmokeInstrumentation extends Instrumentation {
         }
     }
 
-    private void verifyWaveform(File file) {
+    private void verifyTagWrite(File file) throws Exception {
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("TITLE", "Android 标签测试");
+        values.put("ARTIST", "LRC Mobile");
+        values.put("ALBUM", "Metadata");
+        AudioMetadataStore.writeFile(file, values);
+        Map<String, String> restored = AudioMetadataStore.readFile(file);
+        check("Android 标签测试".equals(restored.get("TITLE")), file.getName() + " tag title");
+        check("LRC Mobile".equals(restored.get("ARTIST")), file.getName() + " tag artist");
+        check("Metadata".equals(restored.get("ALBUM")), file.getName() + " tag album");
+        Log.i(TAG, "metadata store write passed");
+        File uriCopy = new File(file.getParentFile(), "uri-" + file.getName());
+        AudioMetadataStore.write(getTargetContext(), Uri.fromFile(file),
+                Uri.fromFile(uriCopy), values);
+        Map<String, String> uriRestored = AudioMetadataStore.read(
+                getTargetContext(), Uri.fromFile(uriCopy)).values;
+        check("Android 标签测试".equals(uriRestored.get("TITLE")),
+                file.getName() + " uri title");
+    }    private void verifyWaveform(File file) {
         final AtomicReference<String> error = new AtomicReference<>();
         final AtomicReference<float[]> maximum = new AtomicReference<>();
         WaveformExtractor.extract(getTargetContext(), Uri.fromFile(file), 0.04f,

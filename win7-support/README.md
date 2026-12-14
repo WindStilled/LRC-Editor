@@ -1,6 +1,6 @@
 # LRC Editor Win7 Support
 
-This directory is an independent Windows 7 build of LRC Editor v5.6. The main
+This directory is an independent Windows 7 build of LRC Editor v6.0. The main
 JavaFX 21 project remains unchanged.
 
 ## Compatibility baseline
@@ -35,6 +35,13 @@ the source file.
 Automatic import runs only when the lyric document is empty and the user has not
 explicitly created or imported lyrics.
 
+## Audio metadata editor
+
+The top-level Metadata menu reads and writes title, artist, album, album artist, date, track, disc, genre, composer and comment tags through FFmpeg.
+Replace-in-place uses stream copy, so the audio codec and sample data are not
+re-encoded. Save-copy refuses to overwrite the original file. Automated smoke
+tests cover both output modes.
+
 ## Build
 
 By default the script uses the compatibility toolchain downloaded under the main
@@ -62,6 +69,7 @@ The compatibility build is checked with:
 - The video settings window.
 - MP3/WAV/FLAC/OGG/M4A/WMA playback and waveform extraction.
 - Embedded lyric tag write/read round trips for MP3, FLAC, M4A, OGG and WMA.
+- Audio metadata read, replace-in-place and save-copy round trips.
 - Real H.264/AAC exports with scrolling lyrics, texture processing, audio, and
   trim ranges.
 - Native import checks for Windows 8/10-only APIs in the JVM, JavaFX, launcher,

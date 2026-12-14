@@ -53,7 +53,7 @@ import java.util.prefs.Preferences;
 
 public class LrcEditorApp extends Application {
 
-    private static final String APP_VERSION = "v5.6";
+    private static final String APP_VERSION = "v6.0";
     private static final double WAVE_WINDOW_SEC = 10.0;
     private static final double PLAYHEAD_LERP  = 0.25;
     private static final double CENTER_LERP    = 0.15;
@@ -979,6 +979,8 @@ public class LrcEditorApp extends Application {
         view.getItems().add(rotationSpeedMenu);
 
         Menu encoding = buildEncodingMenu();
+        Menu metadata = new Menu("元数据");
+        add(metadata, "查看 / 编辑歌曲元数据…", () -> showMetadataEditor(stage));
         Menu appearance = buildAppearanceMenu(stage);
 
         Menu help = new Menu("使用说明");
@@ -994,7 +996,7 @@ public class LrcEditorApp extends Application {
                               + "内置 jflac 解码器\n\n"
                               + "by 忆昔风依旧"));
 
-        MenuBar menuBar = new MenuBar(file, edit, video, view, encoding, appearance, help, about);
+        MenuBar menuBar = new MenuBar(file, edit, video, view, encoding, metadata, appearance, help, about);
         menuBar.getStyleClass().add("app-menu-bar");
         return menuBar;
     }
@@ -1266,11 +1268,11 @@ public class LrcEditorApp extends Application {
     private String buildUsageText() {
         return """
                 ================================================================
-                  LRC 歌词编辑器 v5.6 · 使用说明
+                  LRC 歌词编辑器 v6.0 · 使用说明
                   by 忆昔风依旧
                 ================================================================
 
-                本说明适用于 v5.6 桌面版。建议先按“基本流程”完成一次完整操作，
+                本说明适用于 v6.0 桌面版。建议先按“基本流程”完成一次完整操作，
                 再根据需要使用歌词编辑、自动同步和一键生成视频功能。
 
                 一、基本流程
@@ -1418,6 +1420,9 @@ public class LrcEditorApp extends Application {
                     内嵌模式固定写入标准同步 LRC；不支持把 SRT/ASS 直接作为音频歌词标签。
                     支持 MP3、FLAC、M4A、OGG/Opus、WMA、MKA、WebM；WAV/AIFF/APE/AAC 不提供内嵌写入。
                     内嵌导出直接复制原始音频流，不经过 48 kHz/16-bit 播放缓存；例如 96 kHz/24-bit FLAC 仍保持无损。
+                  · “重新写入歌曲元数据”默认不勾选。
+                    单独勾选可生成只带当前元数据的音频副本；与“歌曲内嵌模式”同时勾选时，
+                    会在一次流复制中同时写入元数据和歌词，只生成一个音频包。
                   · 导入 SRT/ASS 后会转换为普通 LRC；不会绑定原字幕文件，
                     可继续编辑并通过统一导出窗口重新选择格式。
                   · 网易云多语 LRC 默认可使用窄空格合并相同时间戳歌词。
@@ -1453,7 +1458,7 @@ public class LrcEditorApp extends Application {
                   · 大文件导入较慢：FLAC 需要解码并分析波形，长音频请耐心等待。
 
                 ================================================================
-                  版本：v5.6
+                  版本：v6.0
                   详细边界情况请见：使用说明 → 快捷键速查 / 重要注意事项
                 ================================================================
                 """;
@@ -1467,7 +1472,7 @@ public class LrcEditorApp extends Application {
 
                 【文件】
                   Ctrl + O            导入歌词或字幕（.lrc / .txt / .srt / .ass）
-                  Ctrl + Shift + O    导入音频（.mp3 / .wav / .flac）
+                  Ctrl + Shift + O    导入音频（MP3 / WAV / FLAC / M4A / AAC / OGG / OPUS / WMA / AIFF / APE / MKA）
                   拖入文件            等效导入；可同时拖入一个音频和一个歌词/字幕
                   Ctrl + S            保存
                   Ctrl + Shift + S    导出歌词 / 字幕，或生成内嵌歌词音频
@@ -1571,6 +1576,7 @@ public class LrcEditorApp extends Application {
                   MP3、FLAC、M4A、OGG/Opus、WMA、MKA、WebM 支持写入；
                   WAV、AIFF、APE 和裸 AAC 不支持标准歌词标签写入。
                   内嵌导出使用原始音频流复制，不受 48 kHz/16-bit 播放缓存影响。
+                  “重新写入歌曲元数据”默认关闭；可单独导出元数据副本，也可与歌词内嵌组合。
 
                 9. 音频格式与波形
                 ----------------------------------------------------------------
@@ -1580,6 +1586,13 @@ public class LrcEditorApp extends Application {
                   波形统一由 FFmpeg 流式输出低采样率 PCM，不会先生成整首临时 WAV，也不会把整首 PCM 放进内存。
                   若 JavaFX 仍拒绝直读某个 WAV，播放会后台强制转为 PCM WAV 并自动重试一次。
                   音频含内嵌歌词时，只有当前歌词为空且未主动新建/导入歌词时才会自动导入。
+
+                9.1 歌曲元数据
+                ----------------------------------------------------------------
+                  导入音频后，顶部“元数据”菜单可查看和编辑标题、艺术家、专辑、
+                  专辑艺术家、年份、音轨、碟号、流派、作曲和注释。
+                  “保存并替换原文件”会以流复制方式更新标签，不重新编码音频。
+                  “另存副本”保留原文件不变；另存路径不能直接指向原音频。
 
                 10. 撤销栈
                 ----------------------------------------------------------------
@@ -1623,6 +1636,12 @@ public class LrcEditorApp extends Application {
                   视频导出速度取决于分辨率、帧率、背景视频和电脑性能。
                   导出使用内置 FFmpeg，生成标准 H.264 MP4 + AAC 音轨。
                   建议不要在导出过程中同时执行大型磁盘任务。
+                17. 歌曲元数据
+                ----------------------------------------------------------------
+                  顶部“元数据”菜单仅在已导入音频时可用。
+                  保存并替换原文件使用音频流复制；另存副本不能覆盖原音频。
+                  可编辑标题、艺术家、专辑、专辑艺术家、年份、音轨、碟号、
+                  流派、作曲和注释。清空字段会删除对应标签。
                 """;
     }
 
@@ -2173,6 +2192,63 @@ public class LrcEditorApp extends Application {
         });
         task.setOnFailed(event ->
                 System.err.println("内嵌歌词读取失败：" + task.getException()));
+        bgExecutor.submit(task);
+    }    private void showMetadataEditor(Stage stage) {
+        if (audioFile == null) {
+            alert("请先导入音频文件");
+            return;
+        }
+        try {
+            java.util.Map<String, String> metadata = AudioMetadata.read(audioFile);
+            AudioMetadataDialog.Result result = AudioMetadataDialog.show(
+                    stage, audioFile, metadata, "dark".equals(appearanceTheme));
+            if (result == null) return;
+            if (result.mode == AudioMetadataDialog.SaveMode.COPY) {
+                saveMetadataCopy(result);
+            } else {
+                saveMetadataInPlace(result);
+            }
+        } catch (Exception error) {
+            alert("读取元数据失败：" + error.getMessage());
+        }
+    }
+
+    private void saveMetadataCopy(AudioMetadataDialog.Result result) {
+        File source = audioFile;
+        Task<Void> task = new Task<Void>() {
+            @Override protected Void call() throws Exception {
+                AudioMetadata.writeCopy(source, result.target, result.values);
+                return null;
+            }
+        };
+        task.setOnSucceeded(event -> alert(
+                "带新元数据的音频副本已生成：\n" + result.target.getAbsolutePath()));
+        task.setOnFailed(event -> alert("保存元数据副本失败："
+                + task.getException().getMessage()));
+        bgExecutor.submit(task);
+    }
+
+    private void saveMetadataInPlace(AudioMetadataDialog.Result result) {
+        File source = audioFile;
+        if (mediaPlayer != null) {
+            mediaPlayer.stop();
+            mediaPlayer.dispose();
+            mediaPlayer = null;
+        }
+        Task<Void> task = new Task<Void>() {
+            @Override protected Void call() throws Exception {
+                AudioMetadata.writeInPlace(source, result.values);
+                return null;
+            }
+        };
+        task.setOnSucceeded(event -> {
+            importAudioFile(source);
+            alert("歌曲元数据已更新；音频流未重新编码。");
+        });
+        task.setOnFailed(event -> {
+            importAudioFile(source);
+            alert("保存元数据失败：" + task.getException().getMessage());
+        });
         bgExecutor.submit(task);
     }    // =====================================================================
     // 导入音频

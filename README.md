@@ -2,9 +2,16 @@
 
 本文档面向后续接手开发、构建和发布的人员，说明根目录中各个文件夹和文件的用途，以及非 Win7 原版与 Win7 支持版之间的关系。
 
+## v6.0 版本要点
+
+- 电脑原版、Win7 支持版和 Android 版统一使用 v6.0。
+- 电脑原版、Win7 支持版和 Android 版均提供歌曲元数据查看与编辑。
+- 音频标签更新采用标签写入或音频流复制，不重新编码音频本体；Android 端使用 Jaudiotagger。
+- 使用说明、快捷键表和发布说明已同步到当前功能与版本。
+
 ## 项目概况
 
-当前项目包含三个相互独立的版本，当前发布版本统一为 v5.6：
+当前项目包含三个相互独立的版本，当前发布版本统一为 v6.0：
 
 | 版本 | 运行环境 | 源码目录 | 发布产物 |
 | --- | --- | --- | --- |
@@ -64,13 +71,16 @@
 | `Waveform.java` | 波形数据提取；所有音频统一使用 FFmpeg 流式 PCM，避免压缩 WAVE 兼容问题。 |
 | `CoverArtLoader.java` | 专辑封面和内嵌图片读取。 |
 | `EmbeddedLyrics.java` | 读取和写入音频容器内的同步歌词标签，按容器适配 metadata key。 |
+| `AudioMetadata.java` | 通过 FFmpeg 读取和更新歌曲常用元数据，音频流保持原编码。 |
+| `AudioMetadataDialog.java` | “元数据”菜单的查看/编辑窗口，支持替换原文件和另存副本。 |
 | `LyricVideoExporter.java` | 视频导出核心、ASS 字幕生成和 FFmpeg 调用。 |
 | `VideoExportWindow.java` | 视频导出设置、预览、截取和背景效果窗口。 |
 | `VideoTrimRangeControl.java` | 视频截取范围控件。 |
 
 ## 内嵌歌词格式
 
-桌面原版和 Win7 版支持从音频标签自动读取歌词，也支持导出带歌词标签的新音频副本。内嵌导出始终写入标准同步 LRC，不会把 SRT/ASS 直接写入音频容器。导出窗口的“文件名添加（内嵌歌词）”复选框始终显示，启用内嵌模式后可用，默认添加；取消标注时默认输出到歌曲目录下的“内嵌歌词”子目录，避免覆盖原文件。内嵌导出直接复制原始音频流，不经过 48 kHz/16-bit 播放缓存，因此源文件的采样率、位深和编码保持不变。
+桌面原版和 Win7 版支持从音频标签自动读取歌词，也支持导出带歌词标签的新音频副本。内嵌导出始终写入标准同步 LRC，不会把 SRT/ASS 直接写入音频容器。导出窗口的“文件名添加（内嵌歌词）”复选框始终显示，启用内嵌模式后可用，默认添加；
+“重新写入歌曲元数据”默认关闭，可单独生成带当前元数据的音频副本，也可与内嵌歌词组合为一次流复制打包。取消标注时默认输出到歌曲目录下的“内嵌歌词”子目录，避免覆盖原文件。内嵌导出直接复制原始音频流，不经过 48 kHz/16-bit 播放缓存，因此源文件的采样率、位深和编码保持不变。
 
 | 音频容器 | 读取标签 | 写入标签 | 说明 |
 | --- | --- | --- | --- |
@@ -84,6 +94,15 @@
 
 读取时兼容 `lyrics`、`LYRICS`、`UNSYNCEDLYRICS`、`SYNCEDLYRICS` 等常见键名。只有当前歌词文档为空，且用户没有主动新建或导入歌词时，导入音频才会自动载入内嵌歌词。
 
+## 歌曲元数据
+
+桌面原版和 Win7 版顶部提供“元数据”菜单。导入音频后可查看和编辑标题、艺术家、专辑、专辑艺术家、年份、音轨号、碟号、流派、作曲和注释。
+
+- “保存并替换原文件”使用 FFmpeg `-c copy` 更新容器标签，不重新编码音频流。
+- “另存副本”生成带新标签的副本，不允许直接覆盖原始音频。
+- 清空字段会删除对应元数据标签。
+- 更新前会释放当前播放器对源文件的占用，完成后重新载入播放和波形。
+
 ## Win7 支持版源码
 
 Win7 版位于 `win7-support/`。它是从原版复制后做 Java 8 和 JavaFX 8 兼容改造的独立源码树。
@@ -94,7 +113,7 @@ Win7 版位于 `win7-support/`。它是从原版复制后做 Java 8 和 JavaFX 8
 | `win7-support/src/main/resources/styles/` | Win7 版样式表。内容和原版基本一致。 |
 | `win7-support/src/main/resources/icons/` | Win7 版窗口图标。 |
 | `win7-support/src/main/resources/help/` | 使用说明、快捷键和注意事项文本。Java 8 不支持文本块，因此独立为 UTF-8 资源。 |
-| `win7-support/src/test/java/com/lrceditor/` | Win7 版 UI、音频格式、波形、内嵌歌词、FLAC、视频导出和增删行滚动位置测试。 |
+| `win7-support/src/test/java/com/lrceditor/` | Win7 版 UI、音频格式、波形、内嵌歌词、元数据、FLAC、视频导出和增删行滚动位置测试。 |
 | `win7-support/package/` | 发布包内附带的 Win7 系统说明和第三方组件声明。 |
 | `win7-support/README.md` | Win7 兼容改造的技术说明。 |
 | `win7-support/build-win7.ps1` | Win7 版一键构建、测试和打包脚本。 |
@@ -116,14 +135,16 @@ Android 版位于 `android/`。桌面版使用 JavaFX，不能直接在 Android 
 | 路径 | 作用 |
 | --- | --- |
 | `android/app/src/main/java/` | Android 原生 Java 源码。 |
+| `android/app/libs/jaudiotagger-3.0.1.jar` | Android 音频标签读写依赖。 |
+| `android/THIRD-PARTY-NOTICES.md` | Android 第三方依赖来源、许可证和校验信息。 |
 | `android/app/src/main/res/` | Android 布局、颜色、主题、字符串和图标。 |
 | `android/app/src/test/` | LRC 模型、编码和音频格式判定的 JVM 单元测试。 |
-| `android/app/src/androidTest/` | 模拟器/真机上的音频播放和波形解码测试。 |
+| `android/app/src/androidTest/` | 模拟器/真机上的音频播放、波形解码和音频标签读写测试。 |
 | `android/gradlew.bat` | Gradle Wrapper 启动脚本。 |
 | `android/README.md` | Android 架构、功能范围、构建和安装说明。 |
 | `android/app/build/outputs/apk/debug/app-debug.apk` | 构建后的可安装 Debug APK。 |
 
-Android 当前覆盖歌词编辑、歌词内容上下移动、文件导入保存、常用语言编码自动识别与手动切换、常见音频播放、波形定位、打点、歌词显示提前量、批量插入、多行粘贴、导出预览与时间戳合并、自动同组/扩选、撤销重做、明暗主题、播放组高亮和一次性自动选中同步。桌面版的滚动歌词视频生成、音频内嵌歌词读取和写入尚未移植，属于下一阶段模块。
+Android 当前覆盖歌词编辑、歌词内容上下移动、文件导入保存、常用语言编码自动识别与手动切换、常见音频播放、音频元数据编辑、波形定位、打点、歌词显示提前量、批量插入、多行粘贴、导出预览与时间戳合并、自动同组/扩选、撤销重做、明暗主题、播放组高亮和一次性自动选中同步。桌面版的滚动歌词视频生成、音频内嵌歌词读取和写入尚未移植，属于下一阶段模块。
 
 Android 构建：
 
@@ -280,7 +301,7 @@ powershell -ExecutionPolicy Bypass -File .\win7-support\build-win7.ps1
 - Win7 版必须使用 Java 8 编译，不能使用 JDK 17 生成的 class。
 - Win7 打包必须保留文本 CSS，否则 JavaFX 8 会丢失全部自定义样式。
 - 原版使用现代 JDK 和 JavaFX，不需要 Win7 的 Java 8 兼容代码。
-- 发布前至少验证启动、深色/浅色主题、歌词选中、新增行、删除行、MP3/WAV/FLAC 波形、多语编码、内嵌歌词导入/导出和视频导出。
+- 发布前至少验证启动、深色/浅色主题、歌词选中、新增行、删除行、MP3/WAV/FLAC 波形、多语编码、歌曲元数据编辑、内嵌歌词导入/导出和视频导出。
 - 用户设置保存在 Windows 用户级 Java Preferences 中，不在项目目录里。两个版本使用相同偏好节点，因此主题、上次目录等设置可能共用。
 
 ## 快速判断目录性质

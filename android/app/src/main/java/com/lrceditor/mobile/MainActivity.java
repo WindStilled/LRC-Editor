@@ -46,6 +46,7 @@ import android.widget.AdapterView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.lrceditor.mobile.audio.AudioMetadataStore;
 import com.lrceditor.mobile.audio.AudioSession;
 import com.lrceditor.mobile.audio.AudioFormatSupport;
 import com.lrceditor.mobile.audio.WaveformExtractor;
@@ -57,6 +58,7 @@ import com.lrceditor.mobile.model.LyricLine;
 import com.lrceditor.mobile.model.LyricExportFormat;
 import com.lrceditor.mobile.model.LyricExportFormatter;
 import com.lrceditor.mobile.model.LyricImportParser;
+import com.lrceditor.mobile.ui.AudioMetadataDialog;
 import com.lrceditor.mobile.ui.LyricAdapter;
 import com.lrceditor.mobile.ui.UiPalette;
 import com.lrceditor.mobile.view.RecordView;
@@ -71,6 +73,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -81,6 +84,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_OPEN_AUDIO = 1002;
     private static final int REQUEST_SAVE_LRC = 1003;
     private static final int REQUEST_EXPORT_LRC = 1004;
+    private static final int REQUEST_SAVE_METADATA_COPY = 1005;
 
     private static final String[] ENCODING_LABELS = {
             "自动检测（多语歌词推荐）",
@@ -155,6 +159,7 @@ public final class MainActivity extends Activity {
     private String pendingLrcFileName;
     private LyricExportFormat pendingExportFormat = LyricExportFormat.LRC;
     private String pendingDocumentExtension = "lrc";
+    private Map<String, String> pendingMetadataValues;
 
     private Uri lrcUri;
     private Uri lyricsSourceUri;
@@ -501,6 +506,7 @@ public final class MainActivity extends Activity {
         addMenuAction(labels, actions,
                 autoExpand > 0 ? "自动扩选 " + autoExpand + " 行" : "自动扩选 0 行",
                 this::showAutoExpandDialog);
+        addMenuAction(labels, actions, "查看 / 编辑歌曲元数据", this::showAudioMetadataEditor);
         addMenuAction(labels, actions, "编码：" + manualEncodingLabel, this::showEncodingDialog);
         addMenuAction(labels, actions, "外观", this::showAppearanceDialog);
         addMenuAction(labels, actions, "当前播放行颜色", this::showPreviewColorDialog);
@@ -519,7 +525,75 @@ public final class MainActivity extends Activity {
         actions.add(action);
     }
 
-    private void showEncodingDialog() {
+    private void showAudioMetadataEditor() {
+        if (audioUri == null) {
+            toast("请先导入音频文件");
+            return;
+        }
+        final Uri source = audioUri;
+        toast("正在读取歌曲元数据…");
+        ioExecutor.execute(() -> {
+            try {
+                AudioMetadataStore.Snapshot snapshot =
+                        AudioMetadataStore.read(this, source);
+                runOnUiThread(() -> AudioMetadataDialog.show(
+                        this, snapshot, palette, (mode, values) -> {
+                            if (mode == AudioMetadataDialog.SaveMode.REPLACE) {
+                                saveAudioMetadata(source, values, true);
+                            } else {
+                                beginMetadataCopy(values);
+                            }
+                        }));
+            } catch (Throwable error) {
+                runOnUiThread(() -> toast("读取元数据失败：" + messageOf(error)));
+            }
+        });
+    }
+
+    private void beginMetadataCopy(Map<String, String> values) {
+        if (audioUri == null) return;
+        String ext = AudioMetadataStore.extension(audioName);
+        String base = audioName == null ? "audio" : audioName;
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) base = base.substring(0, dot);
+        pendingMetadataValues = values;
+        pendingDocumentExtension = ext;
+        pendingLrcFileName = base + "（元数据）." + ext;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        String mime = getContentResolver().getType(audioUri);
+        intent.setType(mime == null ? "audio/*" : mime);
+        intent.putExtra(Intent.EXTRA_TITLE, pendingLrcFileName);
+        startActivityForResult(intent, REQUEST_SAVE_METADATA_COPY);
+    }
+
+    private void saveAudioMetadata(Uri target, Map<String, String> values,
+                                   boolean replace) {
+        if (audioUri == null) return;
+        final Uri source = audioUri;
+        if (replace) {
+            audio.pause();
+            audio.release();
+        }
+        ioExecutor.execute(() -> {
+            try {
+                AudioMetadataStore.write(this, source, target, values);
+                runOnUiThread(() -> {
+                    if (replace) {
+                        loadAudio(source);
+                        toast("歌曲元数据已更新；音频未重新编码");
+                    } else {
+                        toast("带新元数据的音频副本已生成");
+                    }
+                });
+            } catch (Throwable error) {
+                runOnUiThread(() -> {
+                    if (replace) loadAudio(source);
+                    toast("保存元数据失败：" + messageOf(error));
+                });
+            }
+        });
+    }    private void showEncodingDialog() {
         int checked = 0;
         for (int i = 1; i < ENCODING_CHARSETS.length; i++) {
             if (ENCODING_CHARSETS[i] != null
@@ -611,6 +685,8 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         intent.putExtra(Intent.EXTRA_MIME_TYPES, AudioFormatSupport.openMimeTypes());
         startActivityForResult(intent, REQUEST_OPEN_AUDIO);
     }
@@ -886,14 +962,18 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             if (requestCode == REQUEST_SAVE_LRC
-                    || requestCode == REQUEST_EXPORT_LRC) {
+                    || requestCode == REQUEST_EXPORT_LRC
+                    || requestCode == REQUEST_SAVE_METADATA_COPY) {
                 pendingLrcFileName = null;
                 pendingExportText = null;
+                pendingMetadataValues = null;
             }
             return;
         }
         Uri uri = data.getData();
-        if (requestCode == REQUEST_SAVE_LRC || requestCode == REQUEST_EXPORT_LRC) {
+        if (requestCode == REQUEST_SAVE_LRC
+                || requestCode == REQUEST_EXPORT_LRC
+                || requestCode == REQUEST_SAVE_METADATA_COPY) {
             uri = ensureDocumentName(uri);
             pendingLrcFileName = null;
         }
@@ -902,6 +982,10 @@ public final class MainActivity extends Activity {
             loadLyrics(uri);
         } else if (requestCode == REQUEST_OPEN_AUDIO) {
             loadAudio(uri);
+        } else if (requestCode == REQUEST_SAVE_METADATA_COPY) {
+            Map<String, String> values = pendingMetadataValues;
+            pendingMetadataValues = null;
+            if (values != null) saveAudioMetadata(uri, values, false);
         } else if (requestCode == REQUEST_SAVE_LRC || requestCode == REQUEST_EXPORT_LRC) {
             writeLyrics(uri, requestCode == REQUEST_EXPORT_LRC,
                     displayName(uri));
@@ -1857,10 +1941,10 @@ public final class MainActivity extends Activity {
     private void showAbout() {
         new AlertDialog.Builder(this)
                 .setTitle("关于")
-                .setMessage("LRC 歌词编辑器 Android 版 v5.6\n\n"
+                .setMessage("LRC 歌词编辑器 Android 版 v6.0\n\n"
                         + "原生 Android 界面\n"
                         + "支持 LRC 编辑、音频播放、打点和波形定位\n\n"
-                        + "与桌面版 v5.6 使用同一版本号")
+                        + "与桌面版 v6.0 使用同一版本号")
                 .setPositiveButton("关闭", null)
                 .show();
     }

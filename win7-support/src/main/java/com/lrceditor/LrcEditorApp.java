@@ -56,7 +56,7 @@ import java.util.prefs.Preferences;
 
 public class LrcEditorApp extends Application {
 
-    private static final String APP_VERSION = "v5.6";
+    private static final String APP_VERSION = "v6.0";
     private static final double WAVE_WINDOW_SEC = 10.0;
     private static final double PLAYHEAD_LERP  = 0.25;
     private static final double CENTER_LERP    = 0.15;
@@ -983,6 +983,8 @@ public class LrcEditorApp extends Application {
         view.getItems().add(rotationSpeedMenu);
 
         Menu encoding = buildEncodingMenu();
+        Menu metadata = new Menu("元数据");
+        add(metadata, "查看 / 编辑歌曲元数据…", () -> showMetadataEditor(stage));
         Menu appearance = buildAppearanceMenu(stage);
 
         Menu help = new Menu("使用说明");
@@ -998,7 +1000,7 @@ public class LrcEditorApp extends Application {
                               + "内置 FFmpeg 4.4.1 与 jFLAC 解码器\n\n"
                               + "by 忆昔风依旧"));
 
-        MenuBar menuBar = new MenuBar(file, edit, video, view, encoding, appearance, help, about);
+        MenuBar menuBar = new MenuBar(file, edit, video, view, encoding, metadata, appearance, help, about);
         menuBar.getStyleClass().add("app-menu-bar");
         return menuBar;
     }
@@ -1835,6 +1837,63 @@ public class LrcEditorApp extends Application {
         });
         task.setOnFailed(event ->
                 System.err.println("内嵌歌词读取失败：" + task.getException()));
+        bgExecutor.submit(task);
+    }    private void showMetadataEditor(Stage stage) {
+        if (audioFile == null) {
+            alert("请先导入音频文件");
+            return;
+        }
+        try {
+            java.util.Map<String, String> metadata = AudioMetadata.read(audioFile);
+            AudioMetadataDialog.Result result = AudioMetadataDialog.show(
+                    stage, audioFile, metadata, "dark".equals(appearanceTheme));
+            if (result == null) return;
+            if (result.mode == AudioMetadataDialog.SaveMode.COPY) {
+                saveMetadataCopy(result);
+            } else {
+                saveMetadataInPlace(result);
+            }
+        } catch (Exception error) {
+            alert("读取元数据失败：" + error.getMessage());
+        }
+    }
+
+    private void saveMetadataCopy(AudioMetadataDialog.Result result) {
+        File source = audioFile;
+        Task<Void> task = new Task<Void>() {
+            @Override protected Void call() throws Exception {
+                AudioMetadata.writeCopy(source, result.target, result.values);
+                return null;
+            }
+        };
+        task.setOnSucceeded(event -> alert(
+                "带新元数据的音频副本已生成：\n" + result.target.getAbsolutePath()));
+        task.setOnFailed(event -> alert("保存元数据副本失败："
+                + task.getException().getMessage()));
+        bgExecutor.submit(task);
+    }
+
+    private void saveMetadataInPlace(AudioMetadataDialog.Result result) {
+        File source = audioFile;
+        if (mediaPlayer != null) {
+            mediaPlayer.stop();
+            mediaPlayer.dispose();
+            mediaPlayer = null;
+        }
+        Task<Void> task = new Task<Void>() {
+            @Override protected Void call() throws Exception {
+                AudioMetadata.writeInPlace(source, result.values);
+                return null;
+            }
+        };
+        task.setOnSucceeded(event -> {
+            importAudioFile(source);
+            alert("歌曲元数据已更新；音频流未重新编码。");
+        });
+        task.setOnFailed(event -> {
+            importAudioFile(source);
+            alert("保存元数据失败：" + task.getException().getMessage());
+        });
         bgExecutor.submit(task);
     }    // =====================================================================
     // 导入音频

@@ -76,6 +76,11 @@ public final class EmbeddedLyrics {
     }
 
     public static void write(File audio, File target, String lyrics) throws IOException {
+        write(audio, target, lyrics, null);
+    }
+
+    public static void write(File audio, File target, String lyrics,
+                                 Map<String, String> metadata) throws IOException {
         if (!supportsEmbedding(audio)) {
             throw new IOException("该音频容器不支持写入歌词标签：." + extension(audio));
         }
@@ -93,14 +98,21 @@ public final class EmbeddedLyrics {
         try {
             Path ffmpeg = ffmpeg();
             String tag = metadataKey(audio);
-            List<String> command = Arrays.asList(
+            List<String> command = new ArrayList<>(Arrays.asList(
                     ffmpeg.toString(),
                     "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                     "-i", audio.getAbsolutePath(),
                     "-map", "0", "-map_metadata", "0", "-map_chapters", "0",
                     "-c", "copy",
-                    "-metadata", tag + "=" + normalizeNewlines(lyrics),
-                    temp.toAbsolutePath().toString());
+                    "-metadata", tag + "=" + normalizeNewlines(lyrics)));
+            if (metadata != null) {
+                for (String[] field : AudioMetadata.EDITABLE_FIELDS) {
+                    String value = metadata.get(field[0]);
+                    command.add("-metadata");
+                    command.add(field[0] + "=" + (value == null ? "" : value));
+                }
+            }
+            command.add(temp.toAbsolutePath().toString());
             ProcessResult result = run(command, "写入内嵌歌词");
             if (result.exitCode != 0 || !Files.isRegularFile(temp)
                     || Files.size(temp) <= 0) {
